@@ -59,6 +59,8 @@ async def lifespan(_: FastAPI):
         backend.publish()
     if minutes > 0:
         threading.Thread(target=backend.refresh_every, args=(minutes,), daemon=True).start()
+    from agent_factory import runner
+    runner.PEOPLE = lambda: colleagues.people(DATA_ROOT)
     inbox = float(os.environ.get("INBOX_POLL_SECONDS", "5"))
     if inbox > 0:
         threading.Thread(target=read_inbox_every, args=(inbox,), daemon=True).start()
@@ -89,6 +91,8 @@ def read_inbox_every(seconds: float) -> None:
                 raw = getattr(tm.outbox, "inner", tm.outbox)
                 asked = colleagues.ask_open(tm.case_db, raw, tm.config["mail"]["sender"], DATA_ROOT, claims=tm.claims_db,
                                             signoff=tm.config["mail"]["signature"] or tm.config["mail"]["sender"])
+                asked += colleagues.send_requests(tm.case_db, raw, tm.config["mail"]["sender"], DATA_ROOT,
+                                                  claims=tm.claims_db, signoff=tm.config["mail"]["signature"] or tm.config["mail"]["sender"])
                 if answered or asked:
                     print("colleagues:", {"asked": asked, "answered": answered}, flush=True)
             tm.case_db.execute("create table if not exists auto_run (case_id text primary key)")

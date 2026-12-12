@@ -478,3 +478,29 @@ def test_settings_save_sign_off_and_keep_the_token_secret(env, tmp_path, monkeyp
     ctx = ToolContext("c1", config={"mail": {"sender": "a@x.test", "signature": "Ava\nProcurement"}})
     assert actions._signoff(ctx) == "Ava\nProcurement"
     assert actions._signoff(ToolContext("c1", config={"mail": {"sender": "a@x.test"}})) == "a@x.test"
+
+
+def test_a_colleague_asked_to_fix_the_records_gets_one_email_and_their_reply_wakes_the_agent(env):
+    c, b, m = env
+    from app import colleagues as col
+    from toolkit.transport import InMemoryTransport
+    root, cid = b["root"], b["other"]
+    (root / "context").mkdir()
+    (root / "context" / "contacts.csv").write_text("name,role,email\nNils Admin,IT & Systems Lead,nils@x.test\n"
+                                                   "Cy Quiet,Buyer (Seals),cy@x.test\n")
+    (root / "context" / "profile.md").write_text("# Acme\n\n## Who answers\n\n- Nils Admin, IT & Systems Lead\n")
+    for f in (col.contacts, col.responders):
+        f.cache_clear()
+    assert col.people(root) == [{"name": "Nils Admin", "role": "IT & Systems Lead"}]   # Cy does not answer email
+    con, mail = cs.connect(os.environ["CASE_DB"]), InMemoryTransport()
+    cs.audit_write(con, actor="agent:a1", case_id=cid, tool="colleague_request", decision="queued",
+                   input={"person": "Nils Admin", "request": "PO-103 line 1 is in the ERP twice: rows 5 and 9."})
+    con.execute('UPDATE "case" SET next_check_at=? WHERE case_id=?', ("2099-01-01T00:00:00Z", cid))
+    [key] = col.send_requests(con, mail, "agent@acme.test", root)
+    assert col.send_requests(con, mail, "agent@acme.test", root) == []   # sent once
+    (sent,) = mail.sent
+    assert sent.to == "nils@x.test" and f"({key}) [CASE-{cid}]" in sent.subject and "rows 5 and 9" in sent.body
+    answer = {"message_id": "<n1>", "sender": "Nils <nils@x.test>", "subject": "Re: " + sent.subject, "body": "done"}
+    assert col.read_answers(con, [answer], root, lambda *a: None) == [{"case_id": cid, "from": "Nils Admin", "key": key, "did": "woken"}]
+    case = cs.get_case(con, cid)
+    assert case["next_check_at"] is None and case["wake_reason"] == "colleague_answer"   # the agent looks again now

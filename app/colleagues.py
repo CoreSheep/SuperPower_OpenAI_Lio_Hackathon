@@ -237,6 +237,38 @@ def ask_open(con, outbox, sender: str, root: Path, claims=None, now=None,
     return out
 
 
+def people(root: Path) -> list[dict]:
+    """The colleagues the agent may name in ask_colleague: those who answer email. No addresses: the app resolves the name."""
+    who = responders(root)
+    return [{"name": c["name"], "role": c["role"]} for c in contacts(root) if who is None or c["name"] in who]
+
+
+def send_requests(con, outbox, sender: str, root: Path, claims=None, now=None,
+                  signoff: str = "Supplier Chaser (procurement agent)") -> list[str]:
+    """Email each task the agent gave a colleague with ask_colleague (e.g. fix the records), once. Their reply wakes the
+    agent (read_answers). Returns the request keys sent."""
+    people_ = {c["name"]: c for c in contacts(root)}
+    out = []
+    for seq, cid, inp in con.execute("SELECT seq, case_id, input FROM audit_log WHERE tool='colleague_request' "
+                                     "AND decision='queued'").fetchall():
+        req, key = json.loads(inp), f"req{seq}"
+        who = people_.get(req["person"])
+        if not who or con.execute("SELECT 1 FROM message WHERE idempotency_key=?", (f"{key}:ask:{who['email']}",)).fetchone():
+            continue
+        case = cs.get_case(con, cid)
+        subject = with_case_token(f"Request: {_about(case, claims).split(' · ')[0]} ({key})", cid)
+        first = re.sub(r"^(Dr|Prof)\.\s*", "", who["name"]).split()[0]
+        body = (f"Hello {first},\n\n{_about(case, claims)}\n\n{req['request']}\n\n"
+                f"Please reply 'done' when it is fixed, or tell me what you found.\n\nThank you,\n{signoff}")
+        mid = outbox.send(OutboundMail(sender=sender, to=who["email"], subject=subject, body=body,
+                                       thread_id=f"CASE-{cid}", headers={"X-Case-Id": cid}))
+        cs.add_message(con, case_id=cid, direction="out", supplier_id=TAG + who["email"], status=STATUS, subject=subject,
+                       body=body, channel_msg_id=mid, thread_id=f"CASE-{cid}", template="colleague_ask",
+                       idempotency_key=f"{key}:ask:{who['email']}", now=now, commit=True)
+        out.append(key)
+    return out
+
+
 def _opts(options: list, mark: str, rec: str | None) -> str:
     return "\n".join(f"{mark.format(i=i, a=chr(96 + i))} {o['label']}{' (recommended)' if o['key'] == rec else ''}"
                      f"{': ' + o['consequence'] if o.get('consequence') else ''}" for i, o in enumerate(options, 1))
@@ -359,6 +391,15 @@ def read_answers(con, mails: list[dict], root: Path, apply, now=None) -> list[di
         if tag and tag[1] not in keys:
             continue   # answers an ask we never sent: another copy of the app sharing this mailbox and case numbers
         key = tag[1] if tag else keys[-1]   # older asks have no (key)
+        if key.startswith("req"):   # a task the agent gave this colleague: their answer wakes the agent to look again
+            woke = case["state"] in ("opened", "reply_received")
+            if woke:
+                con.execute('UPDATE "case" SET next_check_at=NULL WHERE case_id=?', (cid,))
+                cs.update_case_fields(con, cid, wake_reason="colleague_answer", now=now)
+            cs.audit_write(con, actor=f"human:{who['name']}", case_id=cid, tool="colleague_answer",
+                           decision="woken" if woke else "stored", input={"from": who["email"], "key": key}, now=now)
+            done.append({"case_id": cid, "from": who["name"], "key": key, "did": "woken" if woke else None})
+            continue
         p = pending(con, case)
         if p and p["key"] == key:
             p = {**p, "items": _as_asked(con, cid, key, who["email"], p)}

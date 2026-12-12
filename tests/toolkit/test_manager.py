@@ -23,7 +23,7 @@ TOOLS.update({"send_email": ("action", "external_send"), "reply_email": ("action
               "escalate_to_human": ("action", "write")})
 for n, se in [("case_get", "read"), ("get_case_history", "read"), ("case_update", "write"),
               ("case_add_question", "write"), ("case_attach_candidates", "write"), ("case_set_candidate", "write"),
-              ("schedule_followup", "write"), ("recheck_later", "write"), ("cancel_followup", "write"),
+              ("schedule_followup", "write"), ("recheck_later", "write"), ("ask_colleague", "write"), ("cancel_followup", "write"),
               ("audit_note", "write")]:
     TOOLS[n] = ("memory", se)
 

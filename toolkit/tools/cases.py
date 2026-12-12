@@ -264,6 +264,35 @@ def recheck_later(ctx: ToolContext,
     return run()
 
 
+class RequestOut(BaseModel):
+    queued: bool
+    requests_left: int
+
+
+@tool(layer="memory", side_effect="write")
+def ask_colleague(ctx: ToolContext,
+                  person: Annotated[str, Field(description="Exact name from `colleagues` in your context")],
+                  request: Annotated[str, Field(description="What they should do: what disagrees, each value with its file and row")]
+                  ) -> RequestOut:
+    """Ask a colleague at the Customer, by email, to do what only they can do, e.g. fix records that disagree in the
+    ERP. The app sends it; their reply wakes you. Then call recheck_later. At most 2 per case: the request and one
+    reminder."""
+    @_guard
+    def run():
+        con = _db(ctx)
+        names = [p["name"] for p in ctx.config.get("people") or []]
+        if person not in names:
+            raise ToolError(ErrorCode.INVALID_INPUT, f"{person!r} is not a colleague who answers email",
+                            hint=f"Pick one of: {', '.join(names)}" if names else "Call escalate_to_human.")
+        n = con.execute("SELECT count(*) FROM audit_log WHERE case_id=? AND tool='colleague_request'", (ctx.case_id,)).fetchone()[0]
+        if n >= 2:
+            raise ToolError(ErrorCode.INVALID_INPUT, "already asked twice", hint="Call escalate_to_human.")
+        cs.audit_write(con, actor=_actor(ctx), case_id=ctx.case_id, tool="colleague_request", decision="queued",
+                       input={"person": person, "request": request})
+        return RequestOut(queued=True, requests_left=1 - n)
+    return run()
+
+
 class FollowupOut(BaseModel):
     followup_id: str
     due_at: str

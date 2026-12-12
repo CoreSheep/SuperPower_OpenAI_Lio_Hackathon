@@ -33,6 +33,7 @@ from toolkit.transport import DryRunTransport, InboundMail, SmtpImapTransport, p
 
 INBOX_LOOKBACK_DAYS = 14          # inbound mail is deduped per case, so re-reading a window is safe
 RUNNABLE = ("opened", "reply_received")
+PEOPLE = lambda: []   # the app sets it: the Customer's colleagues who answer email, for ask_colleague
 NOT_HELD = "AND (next_check_at IS NULL OR next_check_at <= ?)"   # recheck_later: the agent looks again once it is due
 
 
@@ -48,6 +49,7 @@ def make_manager() -> ToolManager:
               or "procurement@example.invalid")
     saved = sync.settings()
     cfg["mail"] = {**cfg["mail"], "sender": sender, "signature": saved.get("signature") or saved.get("agent_name") or ""}
+    cfg["people"] = PEOPLE()
     cfg["registered_senders"] = [s for s in cfg.get("registered_senders", []) if "@" in str(s)] or [sender]
     transport = SmtpImapTransport() if os.environ.get("SMTP_HOST") else DryRunTransport()
     return review.install(build_manager(claims, cs.connect(str(data_path("CASE_DB", "data/cases.sqlite"))),
@@ -139,12 +141,24 @@ def _context(tm, case: dict, wake: str) -> dict:
            "order_number": case["order_number"], "line_number": case["line_number"], "part_id": case["part_id"],
            "need_date": case["need_date"], "original_terms": case["original_terms"],
            "checks_at_open": (case["trigger_snapshot"] or {}).get("checks"),
-           "emails_sent": len(_outbound(tm, case["case_id"]))}
+           "emails_sent": len(_outbound(tm, case["case_id"])), "colleagues": tm.config.get("people") or []}
     inbound = [m for m in cs.get_messages(tm.case_db, case["case_id"], 20) if m["direction"] == "in"]
+    internal = [m for m in inbound if (m["supplier_id"] or "").startswith("colleague:")]
+    inbound = [m for m in inbound if m not in internal]   # a colleague's email is not the Supplier's reply
+    if internal:
+        ctx["colleague_reply"] = {"from": internal[-1]["supplier_id"].split(":", 1)[1], "body": internal[-1]["body_text"]}
     if inbound:
         m = inbound[-1]
         ctx["last_reply"] = {"message_id": m["message_id"], "subject": m["subject"], "body": m["body_text"],
                              "classification": m["classification"]}
+    # its own reasoning from earlier runs: each run starts a fresh conversation
+    # ponytail: the last 10 notes; summarize older ones if long cases need more
+    notes = tm.case_db.execute("SELECT ts, decision, output FROM audit_log WHERE case_id=? AND tool='audit_note' "
+                               "AND actor LIKE 'agent:%' AND json_extract(output, '$.rationale') IS NOT NULL ORDER BY seq DESC LIMIT 10",
+                               (case["case_id"],)).fetchall()
+    if notes:
+        ctx["your_earlier_notes"] = [{"at": n[0], "decision": n[1], "why": json.loads(n[2] or "{}").get("rationale")}
+                                     for n in reversed(notes)]
     return ctx
 
 
