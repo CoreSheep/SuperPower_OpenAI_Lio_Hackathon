@@ -362,7 +362,7 @@ function renderDetail(d) {
 
   $("#detail").innerHTML = `<div class="detail ${ui.fresh ? "enter" : ""}">
     <header class="d-head">
-      <button type="button" class="back-link" data-back aria-label="Back to where this case was opened from"><svg width="14" height="14" viewBox="0 0 14 14" fill="none" aria-hidden="true"><path d="M8.5 3L4.5 7l4 4" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>${ui.backTo === "overview" ? "Your tasks" : ui.backTo === "money" ? "Money" : ui.backTo === "data" ? "Data" : "All cases"}</button>
+      <button type="button" class="back-link" data-back aria-label="Back to where this case was opened from"><svg width="14" height="14" viewBox="0 0 14 14" fill="none" aria-hidden="true"><path d="M8.5 3L4.5 7l4 4" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>${ui.backTo === "overview" ? "Your tasks" : ui.backTo === "insights" ? "Insights" : ui.backTo === "data" ? "Data" : "All cases"}</button>
       <div class="crumbs">${c.order_number ? `Order ${esc(c.order_number)}${c.line_number ? `/${esc(c.line_number)}` : ""} · ` : ""}${rank ? `Chase Priority #${rank} · ` : ""}${esc(c.case_id)} · ${esc(label(c.bundle))}</div>
       <h2>${esc(s?.name || c.supplier_id)}<span class="sep">/</span><span class="part">${esc(c.part_name || c.part_id || "")}</span></h2>
       <div class="meta">${triggerChip(c)}${stateTag(c)}${tries(c.followup_attempts)}
@@ -519,7 +519,7 @@ async function loadData() {
   </div>`;
 }
 
-// ---- money: what a stopped line costs, how reliably Suppliers deliver, what Parts cost ------------------
+// ---- insights: what a stopped line costs, what Parts cost ----
 const money = (v, cur, digits = 0) => v == null ? "–" : cur
   ? Number(v).toLocaleString("en-GB", { style: "currency", currency: cur, maximumFractionDigits: digits, minimumFractionDigits: digits })
   : Number(v).toLocaleString("en-GB", { maximumFractionDigits: digits });
@@ -575,30 +575,80 @@ async function loadSettings() {
   });
 }
 
-async function loadMoney() {
-  const box = $("#money");
+// ---- account: who is using the app. A profile to edit, saved with the settings; there is no login behind it ----
+// the sidebar entry shows the name and its initials once there is one
+function showAccount(a) {
+  $("#acct-name").textContent = a.name || "Account";
+  $("#acct-av").textContent = (a.name || "Account").split(/\s+/).map((w) => w[0]).slice(0, 2).join("").toUpperCase();
+}
+
+async function loadAccount() {
+  const box = $("#account");
+  let a;
+  try { a = await api("/api/account"); } catch (e) {
+    box.innerHTML = `<div class="state-msg"><b>Could not load your account</b><span>${esc(e.message)}</span></div>`; return;
+  }
+  showAccount(a);
+  const field = (name, label, type, attrs) => `<label>${label}<input name="${name}" type="${type}" value="${esc(a[name])}" maxlength="200" ${attrs}></label>`;
+  box.innerHTML = `<header class="d-head"><div class="crumbs">Who is using this app</div><h2>Account</h2></header>
+    <form class="settings">
+      <section class="mtile"><h3>About you</h3>
+        ${field("name", "Name", "text", `placeholder="Your full name" autocomplete="name"`)}
+        ${field("birthday", "Birthday", "date", `max="${esc(ui.meta.today || "")}" autocomplete="bday"`)}
+        ${field("job_title", "Job title", "text", `placeholder="Procurement Lead" autocomplete="organization-title"`)}
+        ${field("location", "Location", "text", `placeholder="Hamburg" autocomplete="address-level2"`)}
+      </section>
+      <section class="mtile"><h3>Contact</h3>
+        ${field("email", "Email", "email", `placeholder="name@company.com" autocomplete="email"`)}
+        ${field("phone", "Phone", "tel", `placeholder="+49 40 123456" autocomplete="tel"`)}
+      </section>
+      <div class="srow"><button class="btn primary">Save account</button></div>
+    </form>`;
+  box.querySelector("form").addEventListener("submit", async (ev) => {
+    ev.preventDefault();
+    try { showAccount(await api("/api/account", { method: "PUT", body: JSON.stringify(Object.fromEntries(new FormData(ev.target))) })); }
+    catch (e) { toast(e.message, true); return; }
+    toast("Account saved.");
+  });
+}
+
+// Left: the total, then one row per line (.crow): name, bar with its figure at the tip, and a caption. Right: a ring
+// of each line's share. Ring segment and bar share the line's colour, so the rows are the ring's legend.
+async function loadInsights() {
+  const box = $("#insights");
   box.innerHTML = detailSkeleton();
   let d;
   try { d = await api("/api/money"); } catch (e) {
-    box.innerHTML = `<div class="state-msg"><b>Could not load the money view</b><span>${esc(e.message)}</span></div>`; return;
+    box.innerHTML = `<div class="state-msg"><b>Could not load Insights</b><span>${esc(e.message)}</span></div>`; return;
   }
-  const lines = d.lines.filter((l) => l.per_day != null), cur = lines[0]?.currency;
+  // one row per line, most expensive first. Ring, bars and the total exist only when every line is in one currency.
+  // The three most expensive lines get a colour (--s1..--s3 in style.css, the only three that stay apart for a
+  // colour-blind reader); every later line is grey. So colour follows rank by cost, not the line: a line that changes
+  // rank changes colour. Accepted, because cost per day rarely changes and every row names its line.
+  const lines = d.lines.filter((l) => l.per_day != null).sort((a, b) => b.per_day - a.per_day)
+    .map((l, i) => ({ ...l, hue: i < 3 ? `var(--s${i + 1})` : "var(--low)" })), cur = lines[0]?.currency;
   const total = lines.every((l) => l.currency === cur) ? lines.reduce((s, l) => s + l.per_day, 0) : null;
-  const lineTile = (l) => {
-    const o = l.first_out, r = o ? runOutRisk(o.run_out_day, o.line_stopper) : "none", dd = o ? daysTo(o.run_out_day) : null;
-    return `<div class="mtile">
-      <div class="ml">${esc(l.line || l.product_id)} <span class="muted">${esc(l.name || l.product_id)}</span></div>
-      <div class="mv">${money(l.per_day, l.currency)}<small> / day</small></div>
-      <div class="ms">${num(l.units_per_day)} pumps × ${money(l.unit_cost, l.currency, 2)}</div>
-      ${o ? `<div class="mo risk-${r}">${o.line_stopper ? "Line Stopper: " : "First to run out: "}${esc(o.name || o.part_id)}, ${fmtDate(o.run_out_day)}${dd != null ? ` (${dd} d)` : ""}</div>` : ""}
-    </div>`;
+  // the ring is 100 units round and starts at the top, clockwise in the order of the rows; 0.4 units is the gap
+  // between segments. The grey lines share one last segment, "Other"; with three lines or fewer there is none.
+  // Its centre reads the largest share, or the segment under the pointer (wired below, once the page is drawn).
+  const ring = () => {
+    const rest = lines.slice(3);
+    const segs = lines.slice(0, 3).map((l) => ({ name: l.line || l.product_id, amount: l.per_day, hue: l.hue }))
+      .concat(rest.length ? [{ name: `Other, ${rest.length} line${rest.length === 1 ? "" : "s"}`, amount: rest.reduce((s, l) => s + l.per_day, 0), hue: "var(--low)" }] : [])
+      .filter((s) => s.amount > 0);
+    let from = 0;
+    return `<svg class="ring" viewBox="0 0 120 120" role="img" aria-label="${esc(`Share of the daily cost: ${segs.map((s) => `${s.name}, ${pct(s.amount, total)}%`).join("; ")}`)}"><g transform="rotate(-90 60 60)">${segs.map((s) => {
+      const share = (100 * s.amount) / total, at = from;
+      from += share;
+      return `<circle cx="60" cy="60" r="52" pathLength="100" stroke-dasharray="${Math.max(0.5, share - 0.4).toFixed(2)} 100" stroke-dashoffset="${(-at).toFixed(2)}" style="stroke:${s.hue}" data-share="${pct(s.amount, total)}%" data-name="${esc(s.name)}"><title>${esc(`${s.name}, ${money(s.amount, cur)}, ${pct(s.amount, total)}%`)}</title></circle>`; }).join("")}</g>
+      <text class="rv" x="60" y="64" text-anchor="middle">${pct(segs[0].amount, total)}%</text><text class="rn" x="60" y="77" text-anchor="middle">${esc(segs[0].name)}</text></svg>`;
   };
-  const supRow = (s) => {
-    const p = pct(s.on_time, s.delivered);
-    return `<div class="bar mrel" title="${esc(`${s.on_time} of ${s.delivered} delivered Order Lines arrived complete by the requested date`)}">
-      <div class="t"><span class="name">${esc(s.name)}</span><span class="num"><b>${p == null ? "–" : p + "%"}</b> on time <span class="muted">${s.on_time} of ${s.delivered}</span></span></div>
-      <div class="track">${p != null ? `<div class="fill" style="width:${Math.max(2, p)}%"></div>` : ""}</div>
-      <div class="msub">${s.avg_days_late != null ? `Late ones averaged ${s.avg_days_late} d` : "Never late"}${s.slipping ? ` · <span class="risk-medium">${s.slipping} open line${s.slipping === 1 ? "" : "s"} promised ${s.avg_slip_days} d later than asked</span>` : ""} · since ${month(s.since)}</div>
+  const lineRow = (l) => {
+    const o = l.first_out, r = o ? runOutRisk(o.run_out_day, o.line_stopper) : "none", dd = o ? daysTo(o.run_out_day) : null;
+    return `<div class="crow">
+      <div class="cl">${esc(l.line || l.product_id)}<small>${esc(l.name || l.product_id)}</small></div>
+      <div class="cbarw">${total ? `<span class="cbar" style="width:${((100 * l.per_day) / lines[0].per_day).toFixed(1)}%;background:${l.hue}"></span>` : ""}<b>${money(l.per_day, l.currency)}</b>${total ? `<small>${pct(l.per_day, total)}%</small>` : ""}</div>
+      <div class="cc">${num(l.units_per_day)} pumps × ${money(l.unit_cost, l.currency, 2)}${o ? ` · <span class="risk-${r}">${o.line_stopper ? "Line Stopper: " : "First to run out: "}${esc(o.name || o.part_id)}, ${fmtDate(o.run_out_day)}${dd != null ? ` (${dd} d)` : ""}</span>` : ""}</div>
     </div>`;
   };
   const partRow = (p) => {
@@ -619,19 +669,23 @@ async function loadMoney() {
     </div>`;
   };
   const assumed = d.parts.some((p) => p.suppliers.some((s) => s.currency_assumed));
-  box.innerHTML = `<div class="detail money">
-    <header class="d-head"><div class="crumbs">From the Claims since ${month(d.suppliers.reduce((a, s) => !a || s.since < a ? s.since : a, null))}</div><h2>Money</h2>
-      <div class="meta muted">What a stopped line costs, how reliably Suppliers deliver, and what each Part has cost.</div></header>
+  box.innerHTML = `<div class="detail insights">
     ${d.hint ? `<div class="alert soft">${hintHtml(d.hint)}</div>` : ""}
-    ${section("What a stopped line costs", null, lines.length ? `<div class="mtiles">${lines.map(lineTile).join("")}</div>
-      ${total != null ? `<div class="msub">${money(total, cur)} a day if every line stops. Standard cost, the cost to build a pump; selling price and margin are not in the data.</div>` : ""}`
-      : empty("No standard cost per product found in the data."))}
-    ${section("How reliably Suppliers deliver", null, d.suppliers.length ? d.suppliers.map(supRow).join("")
-      : empty("No delivered Order Lines yet."), `<span class="muted">On time: complete by the requested date</span>`)}
+    ${section("What a stopped line costs", null, lines.length ? `${total
+      ? `<div class="split"><div class="hero"><div class="hl">If every line stops</div><div class="hv">${money(total, cur)}<small> a day</small></div></div>${ring()}<div>${lines.map(lineRow).join("")}</div></div>`
+      : lines.map(lineRow).join("")}
+      <div class="msub">Standard cost, the cost to build a pump; selling price and margin are not in the data.</div>`
+      : empty("No standard cost per product found in the data."), `<span class="muted">Per day, at standard cost</span>`)}
     ${section("What each Part costs, by Supplier", null, d.parts.length ? d.parts.map(partRow).join("")
       + (assumed ? `<div class="msub">Older order lines carry no currency; they are shown in the one currency the same Supplier uses for that Part.</div>` : "")
       : empty("No priced Order Lines yet."), `<span class="muted">Earliest Run-out Day first</span>`)}
   </div>`;
+  const svg = box.querySelector(".ring");
+  if (svg) {
+    const read = (c) => { svg.querySelector(".rv").textContent = c.dataset.share; svg.querySelector(".rn").textContent = c.dataset.name; };
+    svg.addEventListener("pointerover", (e) => e.target.dataset.share && read(e.target));
+    svg.addEventListener("pointerleave", () => read(svg.querySelector("circle")));
+  }
 }
 
 // ---- top bar -------------------------------------------------------------
@@ -677,34 +731,38 @@ $("#run").addEventListener("click", (e) => busy(e.target, async () => {
 }));
 
 // ---- dashboard -----------------------------------------------------------
-// The globe is the home screen. The button at top left swaps it for a fullscreen dashboard: the globe spins and falls
-// back while the dashboard fades in, and the same move runs in reverse. Locations, Cases and Data sit in the sidebar on
-// the left; Overview is where the agent says what it needs from the person and what it has done.
-const dash = $("#dash"), seg = $("#seg");
+// The globe is the home screen, "Overview" in the menu. Any other entry of the menu swaps it for a fullscreen dashboard:
+// the globe spins and falls back while the dashboard fades in, and the same move runs in reverse. The menu
+// (.dnav, style.css) serves both; the top-left button slides it in and out. "Your tasks" is where the agent says what it needs from the person and what it has done.
+const dash = $("#dash");
 export const dashOpen = () => document.body.classList.contains("dashing");
+const markTab = (section) => document.querySelectorAll(".view").forEach((t) => t.classList.toggle("active", (t.dataset.tab || "globe") === section));   // Overview has no data-tab: it is the globe
 
 export function setDash(open) {
   if (open === dashOpen()) return;
   if (!open) history.replaceState(null, "", location.pathname + location.search);
   document.body.classList.toggle("dashing", open);
   dash.inert = !open;
-  $("#menu").setAttribute("aria-expanded", String(open));
-  $("#menu").setAttribute("aria-label", open ? "Close dashboard" : "Open dashboard");
+  if (!open) markTab("globe");
   plant().then((m) => (open ? m.enterDash() : m.leaveDash())).catch(() => {});
 }
 export function showTab(name) {
   ui.tab = name;
   history.replaceState(null, "", "#" + (name === "detail" ? "case/" + encodeURIComponent(ui.selected) : name));   // a reload lands back here
   const section = name === "detail" ? ui.backTo || "cases" : name;
-  const tabs = [...document.querySelectorAll(".view")];
-  tabs.forEach((t) => t.classList.toggle("active", t.dataset.tab === section));
-  for (const p of ["overview", "cases-pane", "detail", "money", "data", "settings"]) $("#" + p).hidden = p !== (name === "cases" ? "cases-pane" : name);
+  markTab(section);
+  for (const p of ["overview", "cases-pane", "detail", "insights", "data", "settings", "account"]) $("#" + p).hidden = p !== (name === "cases" ? "cases-pane" : name);
   if (name === "data") loadData();
-  if (name === "money") loadMoney();
+  if (name === "insights") loadInsights();
   if (name === "settings") loadSettings();
+  if (name === "account") loadAccount();
   setDash(true);
 }
-$("#menu").addEventListener("click", () => (dashOpen() ? setDash(false) : showTab(ui.tab)));
+$("#menu").addEventListener("click", () => {   // body.nav-open, style.css: the dashboard makes room for the menu, the globe lets it lie on top
+  const open = document.body.classList.toggle("nav-open");
+  $("#menu").setAttribute("aria-expanded", String(open));
+  $("#menu").setAttribute("aria-label", open ? "Close the menu" : "Open the menu");
+});
 $("#dash-close").addEventListener("click", () => setDash(false));
 $("#home").addEventListener("click", async () => {   // home: back to the globe; already there, refresh the page
   const zoomed = await plant().then((m) => m.isZoomed()).catch(() => false);
@@ -715,7 +773,7 @@ $("#needs-pill").addEventListener("click", () => showTab("overview"));
 $("#ticker").addEventListener("mouseenter", () => (tick.paused = true));
 $("#ticker").addEventListener("mouseleave", () => (tick.paused = false));
 $("#ticker").addEventListener("click", (e) => { const id = e.target.closest(".line")?.dataset.case; if (id) openCase(id); });
-document.querySelectorAll(".view").forEach((t) => t.addEventListener("click", () => showTab(t.dataset.tab)));
+document.querySelectorAll(".view[data-tab]").forEach((t) => t.addEventListener("click", () => showTab(t.dataset.tab)));
 
 // ---- inbox: what the agent needs from the person, and what it did --------
 let inbox = { needs: [], updates: [] };
@@ -855,10 +913,11 @@ api("/api/meta").then((m) => {
   ui.meta = m;
   if (m.customer) { $("#customer").textContent = sentence(m.customer); $("#customer").hidden = false; }
 }).catch(() => {}).then(refresh);
+api("/api/account").then(showAccount).catch(() => {});   // the name on the sidebar entry
 {
   const [tab, id] = location.hash.slice(1).split("/");
   if (tab === "case" && id) openCase(decodeURIComponent(id));
-  else if (["overview", "cases", "money", "data", "settings"].includes(tab)) showTab(tab);
+  else if (["overview", "cases", "insights", "data", "settings", "account"].includes(tab)) showTab(tab);
 }
 setInterval(() => { loadEvents().catch(() => {}); loadInbox(); }, 8000);
 setInterval(() => { api("/api/cases").then((l) => { announceNewCases(l); ui.cases = l; syncRunning(l); }).catch(() => {}); }, 3000);

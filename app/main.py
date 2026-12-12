@@ -838,6 +838,30 @@ def put_settings(body: dict = Body(...)):
     return get_settings()
 
 
+ACCOUNT_KEYS = ("name", "birthday", "job_title", "location", "email", "phone")
+
+
+@app.get("/api/account")
+def get_account():
+    """The person using the app, as the Account tab shows it. A profile only: there is no login behind it."""
+    a = sync.settings().get("account") or {}
+    return {k: a.get(k) or "" for k in ACCOUNT_KEYS}
+
+
+@app.put("/api/account")
+def put_account(body: dict = Body(...)):
+    """Save the Account tab in the Settings file under its own key, so neither form clears the other."""
+    a = {k: str(body.get(k) or "").strip()[:200] for k in ACCOUNT_KEYS}
+    if a["birthday"]:
+        try:
+            date.fromisoformat(a["birthday"])
+        except ValueError:
+            raise HTTPException(400, "the birthday must be a date like 1990-05-17")
+    sync.SETTINGS.parent.mkdir(parents=True, exist_ok=True)
+    sync.SETTINGS.write_text(json.dumps(sync.settings() | {"account": a}, indent=2), encoding="utf-8")
+    return a
+
+
 @app.post("/api/settings/test")
 def test_settings():
     """Ask the saved data API for its file list."""
