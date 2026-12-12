@@ -323,6 +323,37 @@ def test_live_cycle(tm):
     assert out["runs"] and out["runs"][0]["state"] in ("awaiting_reply", "awaiting_human")
 
 
+def test_a_hold_for_an_internal_fix_rechecks_later_instead_of_asking_again(tm, script):
+    """A person said 'fix the records first': the agent books a recheck, the case is not escalated and not run
+    again until it is due; a due run that still cannot act escalates as before."""
+    detect.detect(tm)
+    cid = case_of(tm, "PO-103")["case_id"]
+    hold = [("tool", "recheck_later", {"after_hours": 24, "waiting_for": "Acme fixes the duplicate confirmation"}),
+            ("final", {"action": "waiting", "summary": "held until the records are fixed"})]
+    script["confirmation_chase"] = [hold, [("final", {"action": "waiting", "summary": "still not fixed"})]]
+    run = lambda: next((r for r in runner.run_cycle(tm)["runs"] if r["case_id"] == cid), None)
+    first = run()
+    assert "safety_net" not in first and cs.get_case(tm.case_db, cid)["state"] == "opened"
+    assert run() is None                                   # held: not run again before the recheck is due
+    tm.clock.now = NOW + timedelta(hours=25)
+    assert run()["safety_net"] == "escalated"              # due, still stuck, no new recheck: a person takes it
+
+
+def test_the_agent_asks_a_named_colleague_to_fix_the_records_and_waits(tm, script):
+    tm.config["people"] = [{"name": "Nils Admin", "role": "IT & Systems Lead"}]
+    detect.detect(tm)
+    cid = case_of(tm, "PO-103")["case_id"]
+    ask = lambda who: ("tool", "ask_colleague", {"person": who, "request": "PO-103 is in the ERP twice"})
+    script["confirmation_chase"] = [[ask("Eve Outsider"), ask("Nils Admin"),
+                                     ("tool", "recheck_later", {"after_hours": 24, "waiting_for": "Nils fixes the ERP"}),
+                                     ("final", {"action": "waiting", "summary": "asked Nils to fix the records"})]]
+    run = next(r for r in runner.run_cycle(tm)["runs"] if r["case_id"] == cid)
+    assert "safety_net" not in run
+    asks = tm.case_db.execute("SELECT input FROM audit_log WHERE case_id=? AND tool='colleague_request'", (cid,)).fetchall()
+    assert [json.loads(a[0])["person"] for a in asks] == ["Nils Admin"]   # nobody outside the colleague list
+    assert not tm.outbox.sent                                             # the app sends it, not the agent run
+
+
 def test_an_agent_that_says_waiting_pauses_for_a_person_only_without_auto_run(tm, script):
     detect.detect(tm)
     a, b = [cs.case_dict(r) for r in tm.case_db.execute('SELECT * FROM "case" WHERE bundle=\'confirmation_chase\' LIMIT 2')][:2] \

@@ -1,6 +1,7 @@
 """Case memory tools (doc 04 section 5). The case id is bound by the connection (ctx.case_id)."""
 from __future__ import annotations
 
+from datetime import timedelta
 from typing import Annotated, Any
 
 from pydantic import BaseModel, Field
@@ -225,6 +226,70 @@ def case_set_candidate(ctx: ToolContext,
         r = cs.set_candidate(_db(ctx), ctx.case_id, supplier_id, status,
                              offer.model_dump(exclude_none=True) if offer else None, ctx.now())
         return CandidateOut(**{k: r[k] for k in CandidateOut.model_fields})
+    return run()
+
+
+class RecheckOut(BaseModel):
+    next_check_at: str
+    rechecks_left: int
+
+
+RECHECKS = 3   # ponytail: then the case goes to a person; make it a config value if a team needs longer holds
+
+
+@tool(layer="memory", side_effect="write")
+def recheck_later(ctx: ToolContext,
+                  after_hours: Annotated[int, Field(description="Hours until you look again", ge=1, le=168)],
+                  waiting_for: Annotated[str, Field(description="What has to happen first, e.g. 'Acme fixes the duplicate confirmation'")]
+                  ) -> RecheckOut:
+    """Look at the case again later, without asking anyone. Use it when a person decided to hold the case until
+    something inside Acme is done (records fixed, another team acts): you are woken after `after_hours` and check
+    whether it happened. Not for waiting on the supplier (that is schedule_followup). At most 3 times per case."""
+    @_guard
+    def run():
+        con = _db(ctx)
+        case = cs.get_case(con, ctx.case_id)
+        if case["state"] not in ("opened", "reply_received"):
+            raise ToolError(ErrorCode.INVALID_INPUT, f"recheck_later needs the case opened or reply_received, not {case['state']}")
+        n = con.execute("SELECT count(*) FROM audit_log WHERE case_id=? AND tool='recheck_later' AND decision='booked'",
+                        (ctx.case_id,)).fetchone()[0]
+        if n >= RECHECKS:
+            raise ToolError(ErrorCode.INVALID_INPUT, f"no rechecks left (max {RECHECKS})",
+                            hint="Call escalate_to_human: the hold has lasted too long.")
+        due = cs._ts(ctx.now() + timedelta(hours=after_hours))
+        con.execute('UPDATE "case" SET next_check_at=? WHERE case_id=?', (due, ctx.case_id))
+        cs.audit_write(con, actor=_actor(ctx), case_id=ctx.case_id, tool="recheck_later", decision="booked",
+                       input={"after_hours": after_hours, "waiting_for": waiting_for}, output={"next_check_at": due})
+        return RecheckOut(next_check_at=due, rechecks_left=RECHECKS - n - 1)
+    return run()
+
+
+class RequestOut(BaseModel):
+    queued: bool
+    requests_left: int
+
+
+@tool(layer="memory", side_effect="write")
+def ask_colleague(ctx: ToolContext,
+                  person: Annotated[str, Field(description="Exact name from `colleagues` in your context")],
+                  request: Annotated[str, Field(description="What they should do: what disagrees, each value with its file and row")]
+                  ) -> RequestOut:
+    """Ask a colleague at the Customer, by email, to do what only they can do, e.g. fix records that disagree in the
+    ERP. The app sends it; their reply wakes you. Then call recheck_later. At most 2 per case: the request and one
+    reminder."""
+    @_guard
+    def run():
+        con = _db(ctx)
+        names = [p["name"] for p in ctx.config.get("people") or []]
+        if person not in names:
+            raise ToolError(ErrorCode.INVALID_INPUT, f"{person!r} is not a colleague who answers email",
+                            hint=f"Pick one of: {', '.join(names)}" if names else "Call escalate_to_human.")
+        n = con.execute("SELECT count(*) FROM audit_log WHERE case_id=? AND tool='colleague_request'", (ctx.case_id,)).fetchone()[0]
+        if n >= 2:
+            raise ToolError(ErrorCode.INVALID_INPUT, "already asked twice", hint="Call escalate_to_human.")
+        cs.audit_write(con, actor=_actor(ctx), case_id=ctx.case_id, tool="colleague_request", decision="queued",
+                       input={"person": person, "request": request})
+        return RequestOut(queued=True, requests_left=1 - n)
     return run()
 
 

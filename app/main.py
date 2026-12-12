@@ -57,6 +57,8 @@ async def lifespan(_: FastAPI):
         backend.publish()
     if minutes > 0:
         threading.Thread(target=backend.refresh_every, args=(minutes,), daemon=True).start()
+    from agent_factory import runner
+    runner.PEOPLE = lambda: colleagues.people(DATA_ROOT)
     inbox = float(os.environ.get("INBOX_POLL_SECONDS", "5"))
     if inbox > 0:
         threading.Thread(target=read_inbox_every, args=(inbox,), daemon=True).start()
@@ -69,7 +71,7 @@ def read_inbox_every(seconds: float) -> None:
     ponytail: one thread does mail and agent runs, so a long run delays the next mail check; and a press of Run agent
     during an auto run can run the same case twice. Split the thread or add a per-case lock if either shows up."""
     from agent_factory import review
-    from agent_factory.runner import RUNNABLE, make_manager, read_inbox, run_case
+    from agent_factory.runner import NOT_HELD, RUNNABLE, make_manager, read_inbox, run_case
     tried: dict[str, str] = {}   # case_id -> updated_at of the last auto run, so a failing run is not retried until the case changes
     while True:
         tm = None
@@ -87,16 +89,19 @@ def read_inbox_every(seconds: float) -> None:
                 raw = getattr(tm.outbox, "inner", tm.outbox)
                 asked = colleagues.ask_open(tm.case_db, raw, tm.config["mail"]["sender"], DATA_ROOT, claims=tm.claims_db,
                                             signoff=tm.config["mail"]["signature"] or tm.config["mail"]["sender"])
+                asked += colleagues.send_requests(tm.case_db, raw, tm.config["mail"]["sender"], DATA_ROOT,
+                                                  claims=tm.claims_db, signoff=tm.config["mail"]["signature"] or tm.config["mail"]["sender"])
                 tm.case_db.execute("create table if not exists auto_run (case_id text primary key)")
                 reminded = colleagues.remind_open(tm.case_db, raw, tm.config["mail"]["sender"], DATA_ROOT, auto_ids(tm.case_db),
                                                   claims=tm.claims_db, signoff=tm.config["mail"]["signature"] or tm.config["mail"]["sender"])
                 if answered or asked or reminded:
                     print("colleagues:", {"asked": asked, "answered": answered, "reminded": reminded}, flush=True)
             tm.case_db.execute("create table if not exists auto_run (case_id text primary key)")
-            for cid, updated in tm.case_db.execute(
-                    f'select c.case_id, c.updated_at from auto_run a join "case" c using (case_id) '
-                    f'where c.state in ({",".join("?" * len(RUNNABLE))})', RUNNABLE).fetchall():
-                if tried.get(cid) == updated:
+            for cid, updated, recheck in tm.case_db.execute(
+                    f'select c.case_id, c.updated_at, c.next_check_at from auto_run a join "case" c using (case_id) '
+                    f'where c.state in ({",".join("?" * len(RUNNABLE))}) {NOT_HELD.replace("next_check_at", "c.next_check_at")}',
+                    (*RUNNABLE, cs._ts(tm.clock()))).fetchall():
+                if tried.get(cid) == updated and not recheck:   # a due recheck runs although nothing else changed
                     continue
                 res = run_case(cid, tm)
                 tried[cid] = cs.get_case(tm.case_db, cid)["updated_at"]

@@ -33,6 +33,8 @@ from toolkit.transport import DryRunTransport, InboundMail, SmtpImapTransport, p
 
 INBOX_LOOKBACK_DAYS = 14          # inbound mail is deduped per case, so re-reading a window is safe
 RUNNABLE = ("opened", "reply_received")
+PEOPLE = lambda: []   # the app sets it: the Customer's colleagues who answer email, for ask_colleague
+NOT_HELD = "AND (next_check_at IS NULL OR next_check_at <= ?)"   # recheck_later: the agent looks again once it is due
 
 
 def make_manager() -> ToolManager:
@@ -47,6 +49,7 @@ def make_manager() -> ToolManager:
               or "procurement@example.invalid")
     saved = sync.settings()
     cfg["mail"] = {**cfg["mail"], "sender": sender, "signature": saved.get("signature") or saved.get("agent_name") or ""}
+    cfg["people"] = PEOPLE()
     cfg["registered_senders"] = [s for s in cfg.get("registered_senders", []) if "@" in str(s)] or [sender]
     cfg["data_root"] = str(data_path("DATA_ROOT", "data/portal"))     # names for supplier mail (contacts, profiles)
     transport = SmtpImapTransport() if os.environ.get("SMTP_HOST") else DryRunTransport()
@@ -140,12 +143,24 @@ def _context(tm, case: dict, wake: str) -> dict:
            "order_number": case["order_number"], "line_number": case["line_number"], "part_id": case["part_id"],
            "need_date": case["need_date"], "original_terms": case["original_terms"],
            "checks_at_open": (case["trigger_snapshot"] or {}).get("checks"),
-           "emails_sent": len(_outbound(tm, case["case_id"]))}
+           "emails_sent": len(_outbound(tm, case["case_id"])), "colleagues": tm.config.get("people") or []}
     inbound = [m for m in cs.get_messages(tm.case_db, case["case_id"], 20) if m["direction"] == "in"]
+    internal = [m for m in inbound if (m["supplier_id"] or "").startswith("colleague:")]
+    inbound = [m for m in inbound if m not in internal]   # a colleague's email is not the Supplier's reply
+    if internal:
+        ctx["colleague_reply"] = {"from": internal[-1]["supplier_id"].split(":", 1)[1], "body": internal[-1]["body_text"]}
     if inbound:
         m = inbound[-1]
         ctx["last_reply"] = {"message_id": m["message_id"], "subject": m["subject"], "body": m["body_text"],
                              "classification": m["classification"]}
+    # its own reasoning from earlier runs: each run starts a fresh conversation
+    # ponytail: the last 10 notes; summarize older ones if long cases need more
+    notes = tm.case_db.execute("SELECT ts, decision, output FROM audit_log WHERE case_id=? AND tool='audit_note' "
+                               "AND actor LIKE 'agent:%' AND json_extract(output, '$.rationale') IS NOT NULL ORDER BY seq DESC LIMIT 10",
+                               (case["case_id"],)).fetchall()
+    if notes:
+        ctx["your_earlier_notes"] = [{"at": n[0], "decision": n[1], "why": json.loads(n[2] or "{}").get("rationale")}
+                                     for n in reversed(notes)]
     return ctx
 
 
@@ -188,7 +203,9 @@ def _run(tm, case: dict, wake: str, log: SessionLog) -> dict:
 def _run_now(tm, case: dict, wake: str, log: SessionLog) -> dict:
     cid = case["case_id"]
     spec = spec_for(case["bundle"])
-    before = (case["state"], len(_outbound(tm, cid)))
+    tm.case_db.execute('UPDATE "case" SET next_check_at=NULL WHERE case_id=? AND state IN (?,?)', (cid, *RUNNABLE))
+    tm.case_db.commit()   # a due recheck is used up by this run; booking a new one is progress
+    before = (case["state"], len(_outbound(tm, cid)), None)
     cs.update_case_fields(tm.case_db, cid, wake_reason=wake, now=tm.clock())
     out: dict = {"case_id": cid, "bundle": case["bundle"], "agent": spec.name, "wake": wake, "state_before": before[0]}
     try:
@@ -199,7 +216,8 @@ def _run_now(tm, case: dict, wake: str, log: SessionLog) -> dict:
     except Exception as e:
         out["error"] = f"{type(e).__name__}: {e}"[:300]
     case = cs.get_case(tm.case_db, cid)
-    progressed = (case["state"], len(_outbound(tm, cid))) != before
+    held = case["next_check_at"] if case["state"] in RUNNABLE else None   # follow-ups keep their own next_check_at
+    progressed = (case["state"], len(_outbound(tm, cid)), held) != before
     # a failed run (model down, turn cap) leaves the case as it was; the next cycle retries it
     # Auto-run: an agent that says "waiting" (quotes outstanding, supplier to answer) just waits for the next reply; a person is
     # not pulled in for it. Without Auto-run it still pauses for a person, as before.
@@ -243,7 +261,7 @@ def run_cycle(tm=None, limit: int | None = None) -> dict:
     ticks = cs.followup_tick(tm.case_db, worker="runner", config=tm.config, now=tm.clock(),
                              wake=lambda case_id, **_: woken.append(case_id))
     due = [cs.case_dict(r) for r in tm.case_db.execute(
-        f'SELECT * FROM "case" WHERE state IN ({",".join("?" * len(RUNNABLE))})', RUNNABLE)]
+        f'SELECT * FROM "case" WHERE state IN ({",".join("?" * len(RUNNABLE))}) {NOT_HELD}', (*RUNNABLE, cs._ts(tm.clock())))]
     due += [cs.get_case(tm.case_db, c) for c in woken if cs.get_case(tm.case_db, c)["state"] == "awaiting_reply"]
     due.sort(key=lambda c: chase_priority(tm, c))
     runs = []
