@@ -33,6 +33,7 @@ from toolkit.transport import DryRunTransport, InboundMail, SmtpImapTransport, p
 
 INBOX_LOOKBACK_DAYS = 14          # inbound mail is deduped per case, so re-reading a window is safe
 RUNNABLE = ("opened", "reply_received")
+NOT_HELD = "AND (next_check_at IS NULL OR next_check_at <= ?)"   # recheck_later: the agent looks again once it is due
 
 
 def make_manager() -> ToolManager:
@@ -181,7 +182,9 @@ def _run(tm, case: dict, wake: str, log: SessionLog) -> dict:
 def _run_now(tm, case: dict, wake: str, log: SessionLog) -> dict:
     cid = case["case_id"]
     spec = spec_for(case["bundle"])
-    before = (case["state"], len(_outbound(tm, cid)))
+    tm.case_db.execute('UPDATE "case" SET next_check_at=NULL WHERE case_id=? AND state IN (?,?)', (cid, *RUNNABLE))
+    tm.case_db.commit()   # a due recheck is used up by this run; booking a new one is progress
+    before = (case["state"], len(_outbound(tm, cid)), None)
     cs.update_case_fields(tm.case_db, cid, wake_reason=wake, now=tm.clock())
     out: dict = {"case_id": cid, "bundle": case["bundle"], "agent": spec.name, "wake": wake, "state_before": before[0]}
     try:
@@ -192,7 +195,8 @@ def _run_now(tm, case: dict, wake: str, log: SessionLog) -> dict:
     except Exception as e:
         out["error"] = f"{type(e).__name__}: {e}"[:300]
     case = cs.get_case(tm.case_db, cid)
-    progressed = (case["state"], len(_outbound(tm, cid))) != before
+    held = case["next_check_at"] if case["state"] in RUNNABLE else None   # follow-ups keep their own next_check_at
+    progressed = (case["state"], len(_outbound(tm, cid)), held) != before
     # a failed run (model down, turn cap) leaves the case as it was; the next cycle retries it
     if "output" in out and not progressed and case["state"] not in ("closed", "awaiting_human") and wake != "manual":
         _escalate(tm, cid, f"agent {spec.name} made no progress: {out['output']['summary']}")
@@ -233,7 +237,7 @@ def run_cycle(tm=None, limit: int | None = None) -> dict:
     ticks = cs.followup_tick(tm.case_db, worker="runner", config=tm.config, now=tm.clock(),
                              wake=lambda case_id, **_: woken.append(case_id))
     due = [cs.case_dict(r) for r in tm.case_db.execute(
-        f'SELECT * FROM "case" WHERE state IN ({",".join("?" * len(RUNNABLE))})', RUNNABLE)]
+        f'SELECT * FROM "case" WHERE state IN ({",".join("?" * len(RUNNABLE))}) {NOT_HELD}', (*RUNNABLE, cs._ts(tm.clock())))]
     due += [cs.get_case(tm.case_db, c) for c in woken if cs.get_case(tm.case_db, c)["state"] == "awaiting_reply"]
     due.sort(key=lambda c: chase_priority(tm, c))
     runs = []

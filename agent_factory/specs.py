@@ -44,6 +44,9 @@ Rules that always hold:
   they go out together with the escalation as numbered points. Give options, not open questions, wherever you
   can. The third time is the last: include a safe option (hold the agreed terms, or close); it applies if nobody
   replies, so it may never accept a price or spend money.
+- When a person decided to hold the case until something inside Acme is done (records fixed, another team
+  acts), do not escalate again: call recheck_later (after_hours 24) and end with action "waiting". When you are
+  woken, check whether it happened; if it did, carry on, if not, recheck again (at most 3 times), then escalate.
 - After an email is sent, call schedule_followup (after_hours 24, or 4 to 8 for a Line Stopper; reason "no_reply";
   anchor_message_id = the message_id the send returned).
 - Errors: not_allowed or needs_approval -> do not retry, escalate_to_human (reason policy_block unless a better

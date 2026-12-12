@@ -121,7 +121,7 @@ def pick(root: Path, part_id: str | None, owner: str | None) -> dict | None:
 DRAFT_OPTIONS = [{"key": "approve", "label": "Approve and send it as written"},
                  {"key": "rewrite", "label": "Don't send it: write what to change and the agent rewrites it"}]
 PAUSE_OPTIONS = [{"key": "continue", "label": "Hand it back to the agent: write what it should do next"},
-                 {"key": "close", "label": "Close the case as solved"}]
+                 {"key": "close", "label": "Close the case: nothing more to chase"}]
 
 
 REPLY_HOURS = 24   # ponytail: one wait for every last question; per Line Stopper urgency if 24 h proves too slow

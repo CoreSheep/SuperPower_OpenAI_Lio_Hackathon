@@ -285,3 +285,19 @@ def test_live_cycle(tm):
     set_tracing_disabled(False)
     out = runner.run_cycle(tm, limit=1)
     assert out["runs"] and out["runs"][0]["state"] in ("awaiting_reply", "awaiting_human")
+
+
+def test_a_hold_for_an_internal_fix_rechecks_later_instead_of_asking_again(tm, script):
+    """A person said 'fix the records first': the agent books a recheck, the case is not escalated and not run
+    again until it is due; a due run that still cannot act escalates as before."""
+    detect.detect(tm)
+    cid = case_of(tm, "PO-103")["case_id"]
+    hold = [("tool", "recheck_later", {"after_hours": 24, "waiting_for": "Acme fixes the duplicate confirmation"}),
+            ("final", {"action": "waiting", "summary": "held until the records are fixed"})]
+    script["confirmation_chase"] = [hold, [("final", {"action": "waiting", "summary": "still not fixed"})]]
+    run = lambda: next((r for r in runner.run_cycle(tm)["runs"] if r["case_id"] == cid), None)
+    first = run()
+    assert "safety_net" not in first and cs.get_case(tm.case_db, cid)["state"] == "opened"
+    assert run() is None                                   # held: not run again before the recheck is due
+    tm.clock.now = NOW + timedelta(hours=25)
+    assert run()["safety_net"] == "escalated"              # due, still stuck, no new recheck: a person takes it
