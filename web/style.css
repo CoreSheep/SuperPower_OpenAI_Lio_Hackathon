@@ -218,7 +218,6 @@ code { padding: 0 5px; border: 1px solid var(--line-2); border-radius: 6px; back
 
 .thread { display: flex; flex-direction: column; gap: 12px; }
 .msg, .draft-card { overflow: hidden; border: 1px solid var(--line); border-radius: 16px; background: var(--card); transition: border-color 300ms; }
-.msg.in { margin-right: 40px; } .msg.out { margin-left: 40px; }
 /* mail we received sits on the sage accent, so the other side's voice reads apart from ours at a glance */
 .msg.in { border-color: rgba(63,117,96,.18); background: #eef4ef; }
 .msg.in .mhead, .msg.in .body.en { border-color: rgba(63,117,96,.14); }
