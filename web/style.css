@@ -578,3 +578,10 @@ body.zoomed .legend { pointer-events: none; }
 .settings small { color: var(--faint); font-size: 13px; font-weight: 400; line-height: 1.45; }
 .settings .ro { margin-top: 14px; color: var(--dim); font-size: 14px; }
 .settings .srow { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin-top: 14px; }
+
+dialog.confirm { width: min(440px, calc(100vw - 32px)); padding: 24px; border: 1px solid var(--line); border-radius: 16px; background: var(--card); color: inherit; box-shadow: 0 24px 60px rgba(0,0,0,.18); }
+dialog.confirm::backdrop { background: rgba(30,36,32,.32); }
+dialog.confirm h3 { margin: 0 0 6px; font-size: 18px; }
+dialog.confirm .muted { margin: 0 0 16px; }
+dialog.confirm .choice { display: grid; gap: 4px; padding: 12px 14px; border-radius: 12px; background: #eef4ef; margin-bottom: 20px; white-space: pre-wrap; }
+dialog.confirm .n-btns { display: flex; justify-content: flex-end; gap: 8px; }
