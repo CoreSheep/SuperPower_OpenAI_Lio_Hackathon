@@ -547,3 +547,25 @@ def test_sync_rebuilds_data_and_opens_cases_without_mail(env, monkeypatch):
     monkeypatch.setattr(d, "detect", lambda tm: calls.append("detect") or [{"case_id": "C-1"}])
     assert c.post("/api/sync").json() == {"opened": 1, "cases": ["C-1"]}
     assert calls == ["refresh", "detect"]
+
+
+def test_every_dashboard_pane_sits_inside_dash_main():
+    """A stray </div> once closed .dash-main early and pushed the case board under the sidebar."""
+    from html.parser import HTMLParser
+    from pathlib import Path
+
+    class Walk(HTMLParser):
+        def __init__(self):
+            super().__init__(); self.stack, self.outside = [], []
+        def handle_starttag(self, tag, attrs):
+            a = dict(attrs)
+            if "pane" in (a.get("class") or "").split() and "dash-main" not in [c for _, c in self.stack]:
+                self.outside.append(a.get("id"))
+            if tag not in ("br", "img", "input", "meta", "link", "hr", "source"):   # void elements have no end tag
+                self.stack.append((tag, " ".join((a.get("class") or "").split()[:1])))
+        def handle_endtag(self, tag):
+            while self.stack and self.stack.pop()[0] != tag:
+                pass
+
+    w = Walk(); w.feed((Path(__file__).resolve().parents[2] / "web" / "index.html").read_text())
+    assert w.outside == [], w.outside
