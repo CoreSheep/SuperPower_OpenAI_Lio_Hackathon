@@ -264,7 +264,16 @@ def radar(out=pipeline.DATA):
     # Order Confirmations: the newest one per (order, part) is the supplier's promise the Radar counts.
     known_parts = {c["part_id"] for o in ("order_line", "part", "stock", "bom") for c in load(con, f"claim_{o}")}
     conf_rows = confirmations(load(con, "claim_order_confirmation"), lines, known_parts)
-    confirmed = {f: pick([c for c in conf_rows if c["part_id"]], pair, f, cautious, conflicts, "order_confirmation")
+    # One document is one promise: its lines for the same Part add up (an order split into delivery lines), it is
+    # complete on its latest line's date. Different documents still compete: the newest wins, a disagreement is a Conflict.
+    docs = {}
+    for c in (c for c in conf_rows if c["part_id"]):
+        d = docs.setdefault((*pair(c), c["src_file"]), {})
+        d[c["line_number"] or len(d)] = c  # a line the document repeats counts once
+    per_doc = [{**ls[-1], "confirmed_qty": sum(c["confirmed_qty"] or 0 for c in ls) if any(c["confirmed_qty"] for c in ls) else None,
+                **{f: max(filter(None, (c[f] for c in ls)), default=None) for f in ("confirmed_date", "confirmed_price")}}
+               for ls in (list(d.values()) for d in docs.values())]
+    confirmed = {f: pick(per_doc, pair, f, cautious, conflicts, "order_confirmation")
                  for f, cautious in (("confirmed_date", max), ("confirmed_qty", min), ("confirmed_price", max))}
 
     # Ordered quantity per (order, part): net of its lines per Source File (a Cancellation Line repeats a line with a
@@ -276,7 +285,12 @@ def radar(out=pipeline.DATA):
     ordered = pick(totals.values(), pair, "quantity", min, conflicts, "order_line")
     # State per (order, part), from the newest file that states one: open while any of its lines there is open.
     state = pick(lines, pair, "status", lambda v: "open" if "open" in v else sorted(v)[0], [])
-    stated = {f: pick(lines, pair, f, min, conflicts, "order_line") for f in ("supplier_id", "unit_price", "currency", "order_date")}
+    stated = {f: pick(lines, pair, f, min, conflicts, "order_line") for f in ("supplier_id", "unit_price", "currency")}
+    first = {}  # order date: lines added on different days are one order, not a Conflict; per file the earliest line
+    for c in (c for c in lines if c["order_date"]):
+        k = (*pair(c), c["src_file"])
+        first[k] = min(first.get(k, c), c, key=lambda c: c["order_date"])
+    stated["order_date"] = pick(first.values(), pair, "order_date", min, conflicts, "order_line")
     order_rows = []
     open_lines = []  # what the Supplier Chaser works from; arrives null + expected set = overdue with no new date
     for (order, part), total in ordered.items():

@@ -174,7 +174,15 @@ def radar_cases():
             ol("orders.csv", T2, order_number="4800", part_id="E", quantity=1000, promised_date="2026-12-01"),
             ol("orders_old.csv", T1, order_number="4800", part_id="E", quantity=1000, requested_date="2026-12-21"),
             ("shipment", {"reference": "C1", "order_numbers": '["4711"]', "part_ids": '["B"]', "eta": "2026-12-18"}, "tracker.csv", T1),
-            ("shipment", {"reference": "C1", "order_numbers": '["4711"]', "eta": "2026-12-18"}, "erp.csv", T2)]
+            ("shipment", {"reference": "C1", "order_numbers": '["4711"]', "eta": "2026-12-18"}, "erp.csv", T2),
+            # one order, the same Part on two lines ordered on different days, one confirmation PDF with both lines
+            ol("orders.csv", T2, order_number="5000", line_number="1", part_id="G", quantity=20500, order_date="2026-11-02",
+               promised_date="2027-01-06"),
+            ol("orders.csv", T2, order_number="5000", line_number="2", part_id="G", quantity=17500, order_date="2026-11-06",
+               promised_date="2027-01-19"),
+            *[("order_confirmation", {"order_number": "5000", "line_number": n, "part_id": "G", "confirmed_qty": q,
+                                      "confirmed_date": d}, "oc_5000.pdf", T2)
+              for n, q, d in (("00010", 20500, "2027-01-06"), ("00020", 17500, "2027-01-19"))]]
     with tempfile.TemporaryDirectory() as tmp:
         out = Path(tmp)
         con = sqlite3.connect(out / "claims.sqlite")
@@ -189,6 +197,10 @@ def radar_cases():
         (out / "decisions.json").write_text(json.dumps({f"built_in:{p}": {"answer": "bought on its own", "by": "person",
                                                         "evidence": "", "question": ""} for p in "AF"}), encoding="utf-8")
         got = {r["part_id"]: r for r in radar.radar(out)[2]}
+        g = con.execute("select ordered_qty, confirmed_qty, confirmed_date, has_conflict, order_date from order_state "
+                        "where order_number='5000'").fetchall()
+        assert g == [(38000, 38000, "2027-01-19", 0, "2026-11-02")], g  # two lines of one order are not a Conflict
+        assert not con.execute("select fact from conflicts where key like '5000|%'").fetchall()
         assert (got["A"]["run_out_day"], got["A"]["daily_use"]) == ("2026-12-28", 100), got["A"]  # change notice starts in Feb
         assert got["B"]["next_arrival"] == "2026-12-18 500 order 4711 (shipment C1)", got["B"]
         assert got["C"]["next_arrival"] == "2027-03-01 1000 order 4711 (promised date)", got["C"]  # not on C1
