@@ -285,3 +285,19 @@ def test_live_cycle(tm):
     set_tracing_disabled(False)
     out = runner.run_cycle(tm, limit=1)
     assert out["runs"] and out["runs"][0]["state"] in ("awaiting_reply", "awaiting_human")
+
+
+def test_an_agent_that_says_waiting_pauses_for_a_person_only_without_auto_run(tm, script):
+    detect.detect(tm)
+    a, b = [cs.case_dict(r) for r in tm.case_db.execute('SELECT * FROM "case" WHERE bundle=\'confirmation_chase\' LIMIT 2')][:2] \
+        if tm.case_db.execute('SELECT COUNT(*) FROM "case" WHERE bundle=\'confirmation_chase\'').fetchone()[0] >= 2 else (None, None)
+    case = a or cs.case_dict(tm.case_db.execute('SELECT * FROM "case" WHERE state=\'opened\' LIMIT 1').fetchone())
+    other = b or cs.case_dict(tm.case_db.execute('SELECT * FROM "case" WHERE state=\'opened\' AND case_id<>? LIMIT 1', (case["case_id"],)).fetchone())
+    tm.case_db.execute("CREATE TABLE IF NOT EXISTS auto_run (case_id TEXT PRIMARY KEY)")
+    tm.case_db.execute("INSERT INTO auto_run VALUES (?)", (case["case_id"],))
+    for c in (case, other):
+        script[c["bundle"]] = [[("final", {"action": "waiting", "summary": "quotes are outstanding"})]] + script.get(c["bundle"], [])
+    auto = runner.run_case(case["case_id"], tm)
+    manual = runner.run_case(other["case_id"], tm)
+    assert "safety_net" not in auto and auto["state"] == case["state"]       # Auto-run: it just waits for the next reply
+    assert manual.get("safety_net") == "escalated" and manual["state"] == "awaiting_human"   # off: as before

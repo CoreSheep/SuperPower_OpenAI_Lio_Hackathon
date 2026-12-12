@@ -160,6 +160,11 @@ def _ensure_followup(tm, case: dict) -> None:
         _escalate(tm, case["case_id"], f"no follow-up possible: {e.message}")
 
 
+def _is_auto(tm, case_id: str) -> bool:
+    tm.case_db.execute("CREATE TABLE IF NOT EXISTS auto_run (case_id TEXT PRIMARY KEY)")
+    return tm.case_db.execute("SELECT 1 FROM auto_run WHERE case_id=?", (case_id,)).fetchone() is not None
+
+
 RUNNING: set[str] = set()   # cases whose agent is working right now (the app shows Run agent as busy, and a second run is refused)
 _running_lock = threading.Lock()
 
@@ -194,7 +199,10 @@ def _run_now(tm, case: dict, wake: str, log: SessionLog) -> dict:
     case = cs.get_case(tm.case_db, cid)
     progressed = (case["state"], len(_outbound(tm, cid))) != before
     # a failed run (model down, turn cap) leaves the case as it was; the next cycle retries it
-    if "output" in out and not progressed and case["state"] not in ("closed", "awaiting_human") and wake != "manual":
+    # Auto-run: an agent that says "waiting" (quotes outstanding, supplier to answer) just waits for the next reply; a person is
+    # not pulled in for it. Without Auto-run it still pauses for a person, as before.
+    waiting = "output" in out and out["output"].get("action") == "waiting" and _is_auto(tm, cid)
+    if "output" in out and not progressed and case["state"] not in ("closed", "awaiting_human") and wake != "manual" and not waiting:
         _escalate(tm, cid, f"agent {spec.name} made no progress: {out['output']['summary']}")
         out["safety_net"] = "escalated"
     _ensure_followup(tm, cs.get_case(tm.case_db, cid))
