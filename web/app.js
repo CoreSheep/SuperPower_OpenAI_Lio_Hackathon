@@ -811,6 +811,7 @@ function needCard(n) {
   const facts = [orderRef(n), n.line_stopper ? `<span class="risk-high">Line Stopper</span>` : "",
     n.run_out_day ? `Run-out ${fmtDate(n.run_out_day)}${d != null ? ` (${d} d)` : ""}` : ""].filter(Boolean).join(" · ");
   let body = "", foot = "";
+  const meta = [];
   if (kind === "approval") {
     body = `<div class="draft"><b>${esc(n.draft.subject || "(no subject)")}</b><p>${esc(clamp(splitBody(n.draft.body).english || splitBody(n.draft.body).native))}</p></div>`;
     foot = `<button class="btn primary" data-do="approve">Approve and send</button>`;
@@ -824,9 +825,9 @@ function needCard(n) {
     body = `${e?.brief ? `<p class="brief">${esc(clamp(e.brief, 520))}</p>` : ""}
       ${(e?.options || []).map((o) => `<button class="opt ${o.key === e.recommended ? "rec" : ""}" data-do="decide" data-opt="${esc(o.key)}"><b>${esc(o.label)}</b>${o.key === e.recommended ? `<span class="tagr">Agent recommends</span>` : ""}<span>${esc(o.consequence)}</span></button>`).join("")}
       <form class="own" data-own><label for="own-${esc(n.case_id)}">Or tell the agent what to do instead</label>
-        <textarea id="own-${esc(n.case_id)}" name="answer" rows="3" placeholder="Write your own option" maxlength="1500"></textarea>
-        <button class="btn primary">Send</button></form>
-      ${!n.asked && e?.owner ? `<div class="muted owner">Needs ${esc(label(e.owner))}${e.reason ? ` · ${esc(label(e.reason))}` : ""}</div>` : ""}`;
+        <div class="own-row"><textarea id="own-${esc(n.case_id)}" name="answer" rows="2" placeholder="Write your own option" maxlength="1500"></textarea>
+        <button class="btn primary">Send</button></div></form>`;
+    if (!n.asked && e?.owner) meta.push(`Needs ${esc(label(e.owner))}${e.reason ? ` · ${esc(label(e.reason))}` : ""}`);
   }
   if (kind !== "question" && (n.questions || []).length) body += n.questions.map(qForm).join("");   // everything open, on one card
   if (n.handover) {   // the headline stays visible; what is known so far folds away so the card stays short
@@ -834,8 +835,9 @@ function needCard(n) {
     body = `<p class="dnote">${esc(first)}</p>`
       + (rest.length ? `<details class="known" data-k="${esc(n.case_id)}" ${openKnown.has(n.case_id) ? "open" : ""}><summary>What is known so far</summary><p class="dnote">${esc(rest.join("\n").trim())}</p></details>` : "") + body;
   }
-  else if (n.round && n.round <= n.cap) body += `<div class="muted owner">Question ${n.round} of ${n.cap} to people${n.default ? ` · with no reply by ${esc(n.default.due)}: ${esc(n.default.label)}` : ""}</div>`;
-  if (n.asked) body += `<div class="muted owner">Emailed to ${esc(n.asked)}: their reply acts on it, or act here</div>`;
+  else if (n.round && n.round <= n.cap) meta.push(`Question ${n.round} of ${n.cap} to people${n.default ? ` · with no reply by ${esc(n.default.due)}: ${esc(n.default.label)}` : ""}`);
+  if (n.asked) meta.push(`Emailed to ${esc(n.asked)}: their reply acts on it, or act here`);
+  if (meta.length) body += `<div class="muted owner">${meta.join(" · ")}</div>`;   // who it waits on, on one line
   return `<article class="need ${k.tone}" data-case="${esc(n.case_id)}">
     <header><span class="kind">${k.title}</span><span class="when">${n.since ? ago(n.since) : ""}</span></header>
     <h3>${esc(n.supplier_name || n.supplier_id)}<span class="sep">/</span><span class="part">${esc(n.part_name || "")}</span></h3>

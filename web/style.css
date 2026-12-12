@@ -430,8 +430,8 @@ body.dashing .dash-main { opacity: 1; transform: none; transition: opacity 360ms
 
 /* needs you */
 /* one card sits in the middle; more line up left and right of it, and a full row starts the next, centred too */
-.needs { display: flex; flex-wrap: wrap; justify-content: center; align-items: flex-start; gap: 16px; }
-.need { display: flex; flex-direction: column; gap: 12px; width: min(100%, 380px); text-align: left; overflow-wrap: anywhere; padding: 18px 18px 16px; border: 1px solid var(--line); border-radius: 16px; background: var(--card); box-shadow: var(--shadow); }
+.needs { columns: 340px 3; column-gap: 16px; }   /* masonry: each card sits right under the one above, no row gaps */
+.need { display: flex; flex-direction: column; gap: 10px; break-inside: avoid; margin: 0 0 16px; width: 100%; box-sizing: border-box; text-align: left; overflow-wrap: anywhere; padding: 18px 18px 16px; border: 1px solid var(--line); border-radius: 16px; background: var(--card); box-shadow: var(--shadow); }
 .need header { display: flex; justify-content: space-between; gap: 12px; font-size: 14px; }
 .need .kind { display: inline-flex; align-items: center; gap: 7px; font-weight: 600; }
 .need .kind::before { content: ""; width: 7px; height: 7px; border-radius: 50%; background: currentColor; }
@@ -449,11 +449,13 @@ body.dashing .dash-main { opacity: 1; transform: none; transition: opacity 360ms
 .need .opt b { font-weight: 600; } .need .tagr { color: var(--accent); font-size: 13.5px; }
 .need .owner { font-size: 14px; }
 .need .question label { display: block; margin-bottom: 6px; font-size: 15.5px; line-height: 1.5; }
-.need form.own { margin-top: 10px; padding-top: 10px; border-top: 1px solid var(--line); }
+.need form.own { padding-top: 10px; border-top: 1px solid var(--line); }
+.need .own-row { display: flex; align-items: flex-end; gap: 8px; }
+.need .own-row textarea { flex: 1; min-width: 0; }
 .need form.own label { display: block; margin-bottom: 6px; color: var(--dim); font-size: 14px; }
 .need form.own textarea { display: block; width: 100%; box-sizing: border-box; padding: 10px 12px; border: 0; border-radius: 12px; background: var(--glass); color: inherit; font: inherit; font-size: 15px; line-height: 1.4; resize: vertical; outline: none; transition: background .15s var(--ease-out), box-shadow .15s var(--ease-out); }
 .need form.own textarea:focus { background: var(--glass-2); box-shadow: inset 0 0 0 1px var(--sage); }
-.need form.own .btn { margin-top: 8px; }
+.need form.own .btn { flex: none; }
 .need .qrow { display: flex; gap: 8px; }
 .need .qrow input { flex: 1; min-width: 0; height: 32px; padding: 0 12px; border: 1px solid var(--line-2); border-radius: 6px; background: #fff; color: var(--text); font: inherit; outline: none; transition: border-color 160ms; }
 .need .qrow input:focus { border-color: var(--brand); }
@@ -617,3 +619,4 @@ dialog.confirm h3 { margin: 0 0 6px; font-size: 18px; }
 dialog.confirm .muted { margin: 0 0 16px; }
 dialog.confirm .choice { display: grid; gap: 4px; padding: 12px 14px; border-radius: 12px; background: #eef4ef; margin-bottom: 20px; white-space: pre-wrap; }
 dialog.confirm .n-btns { display: flex; justify-content: flex-end; gap: 8px; }
+.needs .all-clear { column-span: all; }
