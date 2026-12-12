@@ -1,4 +1,4 @@
-# SuperPower_CSEE_2026
+# Super Power: Multi-Agent Procurement Manager
 
 A supplier-chasing agent for manufacturers. Built for the Lio challenge "Keep the Line Running" at the CSEE x OpenAI Hackathon 2026. Acme Corporation is our pilot customer, not our product.
 
