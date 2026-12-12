@@ -35,7 +35,7 @@ def run(fn, ctx, **a):
     return fn.tool.call(ctx, a)
 
 
-def test_send_email_renders_german_with_token_evidence_and_transitions(env):
+def test_send_email_renders_german_with_token_and_transitions_without_evidence_paths(env):
     con, case, tr, mk, _ = env
     r = run(ta.send_email, mk(), case_id=case["case_id"], supplier_id="S-1", template="late_confirmation",
             facts=FACTS, evidence=EV)
@@ -43,7 +43,7 @@ def test_send_email_renders_german_with_token_evidence_and_transitions(env):
     m = tr.sent[0]
     assert m.to == "sales@alpha.example" and m.sender == "buyer@acme.example"
     assert parse_case_token(m.subject) == case["case_id"]
-    assert "Auftragsbestätigung" in m.body and "Nachweise:" in m.body and "erp_orders.csv" in m.body
+    assert "Auftragsbestätigung" in m.body and "Nachweise:" not in m.body and "erp_orders.csv" not in m.body
     assert cs.get_case(con, case["case_id"])["state"] == "awaiting_reply"
     assert con.execute("select count(*) from message where status='sent'").fetchone()[0] == 1
 
@@ -292,3 +292,81 @@ def test_in_memory_transport_reports_sent(env):
     r = run(ta.send_email, mk(outbox=InMemoryTransport()), case_id=case["case_id"], supplier_id="S-1",
             template="late_confirmation", facts=FACTS, evidence=EV)
     assert r["result"]["status"] == "sent"
+
+
+# ---------------------------------------------------------------- written mail (fake writer, no network)
+
+def _root(tmp_path):
+    """The Customer's files the mail names come from: supplier profile, the order line's source row, contacts."""
+    (tmp_path / "suppliers" / "S-1").mkdir(parents=True)
+    (tmp_path / "suppliers" / "S-1" / "profile.csv").write_text("supplier_id,name,contact_name\nS-1,Alpha,Anna Berg\n")
+    (tmp_path / "erp_orders.csv").write_text("po_number,buyer\nPO-100,Mei Lin\n")
+    (tmp_path / "contacts.csv").write_text("name,role,email\nMei Lin,Buyer (Castings),mei@acme.example\n")
+    return {**CFG, "data_root": str(tmp_path), "company": "Acme Corporation"}
+
+
+def _writer(briefs, **over):
+    def w(brief):
+        briefs.append(brief)
+        out = {"subject": "Bestellung PO-100/1: Bestätigung", "body_local": "Guten Tag Anna Berg, bitte bis 2026-03-05.",
+               "body_english": "Dear Anna Berg, please confirm 1000 pieces by 5 March 2026; we need them on 2026-03-09."}
+        if isinstance(over.get("fail"), Exception):
+            raise over["fail"]
+        return {**out, **over}
+    return w
+
+
+def test_written_mail_goes_out_with_named_signature_and_is_logged(env, tmp_path):
+    con, case, tr, mk, _ = env
+    briefs = []
+    r = run(ta.send_email, mk(config=_root(tmp_path), writer=_writer(briefs)), case_id=case["case_id"], supplier_id="S-1",
+            template="late_confirmation", facts=FACTS, evidence=EV)
+    assert r["ok"]
+    (b,) = briefs
+    assert (b["recipient_name"], b["sender_name"], b["sender_role"], b["language"]) == ("Anna Berg", "Mei Lin", "Buyer (Castings)", "de")
+    assert b["must_include"] == ["1000", "2026-03-09", "2026-03-05"] and "Impeller" in b["facts"] and "line stopper" in b["facts"]
+    m = tr.sent[0]
+    assert parse_case_token(m.subject) == case["case_id"] and m.subject.startswith("Bestellung PO-100/1")
+    assert m.body.startswith("Guten Tag Anna Berg") and "--- English version ---\nDear Anna Berg" in m.body
+    assert m.body.endswith("Mei Lin\nBuyer (Castings)\nAcme Corporation\nbuyer@acme.example")
+    assert "erp_orders.csv" not in m.body and "source:" not in m.body
+    audit = con.execute("select input from audit_log where tool='send_email' and decision='transition'").fetchone()[0]
+    assert '"mail": "written"' in audit
+
+
+@pytest.mark.parametrize("over, why", [({"fail": TimeoutError()}, "writer failed: TimeoutError"),
+                                       ({"body_english": "Dear Anna, please confirm soon."}, "leaves out 1000"),
+                                       ({"body_english": "We accept 1000 pieces by 2026-03-05, need 2026-03-09."}, "accept wording")])
+def test_template_goes_when_the_writer_fails_or_drops_a_fact(env, tmp_path, over, why):
+    con, case, tr, mk, _ = env
+    r = run(ta.send_email, mk(config=_root(tmp_path), writer=_writer([], **over)), case_id=case["case_id"],
+            supplier_id="S-1", template="late_confirmation", facts=FACTS, evidence=EV)
+    assert r["ok"] and "Auftragsbestätigung" in tr.sent[0].body and tr.sent[0].body.startswith("Guten Tag Anna Berg,")
+    assert tr.sent[0].body.endswith("Freundliche Grüße\nMei Lin\nBuyer (Castings)\nAcme Corporation\nbuyer@acme.example")
+    assert why in con.execute("select input from audit_log where tool='send_email' and decision='transition'").fetchone()[0]
+
+
+def test_template_goes_when_review_rejects_the_written_mail(env, tmp_path):
+    con, case, tr, mk, _ = env
+
+    class Review:                       # the review wrapper's contract: raise ToolError("review: ...") on a bad mail
+        sent = tr.sent
+        is_dry_run = True
+
+        def send(self, msg):
+            if "Dear Anna" in msg.body:
+                raise ta.ToolError(ta.ErrorCode.NOT_ALLOWED, "review: dates not in this case's data: 2026-04-30")
+            return tr.send(msg)
+    r = run(ta.send_email, mk(config=_root(tmp_path), writer=_writer([]), outbox=Review()), case_id=case["case_id"],
+            supplier_id="S-1", template="late_confirmation", facts=FACTS, evidence=EV)
+    assert r["ok"] and len(tr.sent) == 1 and "Auftragsbestätigung" in tr.sent[0].body
+    assert "2026-04-30" in con.execute("select input from audit_log where tool='send_email' and decision='transition'").fetchone()[0]
+    assert "Auftragsbestätigung" in con.execute("select body_text from message").fetchone()[0]
+
+
+def test_without_names_on_file_the_template_signs_as_customer_procurement(env):
+    _, case, tr, mk, _ = env
+    run(ta.send_email, mk(config={**CFG, "customer": "acme"}), case_id=case["case_id"], supplier_id="S-1",
+        template="late_confirmation", facts=FACTS, evidence=EV)
+    assert tr.sent[0].body.startswith("Sehr geehrte Damen und Herren,")
+    assert tr.sent[0].body.endswith("Freundliche Grüße\nAcme Procurement\nbuyer@acme.example")

@@ -21,7 +21,7 @@ from datetime import timedelta
 from email.utils import parseaddr
 
 from agent_factory import detect as detect_mod
-from agent_factory import factory, review
+from agent_factory import factory, mail_writer, review
 from agent_factory.specs import REPLY_READER, CaseOutcome, spec_for
 from toolkit import casestore as cs
 from toolkit import data
@@ -48,9 +48,11 @@ def make_manager() -> ToolManager:
     saved = sync.settings()
     cfg["mail"] = {**cfg["mail"], "sender": sender, "signature": saved.get("signature") or saved.get("agent_name") or ""}
     cfg["registered_senders"] = [s for s in cfg.get("registered_senders", []) if "@" in str(s)] or [sender]
+    cfg["data_root"] = str(data_path("DATA_ROOT", "data/portal"))     # names for supplier mail (contacts, profiles)
     transport = SmtpImapTransport() if os.environ.get("SMTP_HOST") else DryRunTransport()
-    return review.install(build_manager(claims, cs.connect(str(data_path("CASE_DB", "data/cases.sqlite"))),
-                                        transport, cfg))
+    tm = build_manager(claims, cs.connect(str(data_path("CASE_DB", "data/cases.sqlite"))), transport, cfg)
+    tm.writer = mail_writer.write
+    return review.install(tm)
 
 
 def _log() -> SessionLog:

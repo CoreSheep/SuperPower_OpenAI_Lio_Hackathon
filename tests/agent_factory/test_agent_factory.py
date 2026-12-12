@@ -197,6 +197,42 @@ def test_check_mail_names_recipient_commitment_and_missing_english_copy(tm):
     assert any("2026-04-30" in r for r in check(mail("sales@alpha.example", german + english + " 2026-04-30")))
 
 
+def test_check_mail_reads_human_and_cjk_dates_and_figures_next_to_cjk_letters(tm):
+    """A written mail says '13 March 2026' or '2026年3月13日'; those dates and a '1000件' are checked like ISO ones."""
+    detect.detect(tm)
+    c = case_of(tm, "PO-100")
+    check = lambda body: review.check_mail(tm.claims_db, tm.case_db, OutboundMail(
+        sender=SENDER, to="sales@alpha.example", subject=f"PO-100/1 [CASE-{c['case_id']}]", body=body,
+        headers={"X-Case-Id": c["case_id"]}), NOW.date())
+    english = "\nPlease confirm the delivery date for your order, by reply to this mail."
+    assert check("请确认2026年3月13日交付1000件。" + english + " 13 March 2026, March 13, 2026.") == []
+    assert any("2026-04-30" in r for r in check("请确认2026年4月30日交付。" + english))
+    assert any("2026-04-30" in r for r in check("Delivery on 30 April 2026." + english))
+    assert any("2026-04-30" in r for r in check("2026년 4월 30일" + english))
+    assert any("250" in r for r in check("请确认交付250件。" + english))
+
+
+def test_written_mail_rejected_by_review_falls_back_to_the_template(tm, script):
+    """The writer's mail names a date the data does not hold: the review blocks it and the template mail goes."""
+    tm.writer = lambda brief: {"subject": "Bestellung PO-100/1", "body_local": "Bitte bis 2026-03-03, nicht 2026-04-30.",
+                               "body_english": "Please confirm 2026-03-06, 2026-03-13 and 2026-03-09 by 2026-03-03."}
+    script["delivery_watch"] = [[
+        ("tool", "send_email", {"supplier_id": "S-1", "template": "shipment_delay",
+                                "evidence": [{"source_file": "erp_orders.csv", "row": 2, "fact": "promised_date",
+                                              "value": "2026-03-13"}],
+                                "facts": {"order_number": "PO-100", "line_number": "1", "part_id": "P-1001",
+                                          "ask": "earlier delivery", "deadline": "2026-03-03",
+                                          "values": {"old_date": "2026-03-06", "new_date": "2026-03-13",
+                                                     "need_date": "2026-03-09"}}}),
+        ("final", {"action": "sent", "summary": "asked for earlier delivery"})]]
+    detect.detect(tm)
+    out = runner.run_case(case_of(tm, "PO-100")["case_id"], tm)
+    (mail,) = tm.outbox.sent
+    assert out["state"] == "awaiting_reply" and "Liefertermin" in mail.subject and "2026-04-30" not in mail.body
+    decisions = [r[0] for r in tm.case_db.execute("SELECT decision FROM audit_log WHERE tool='review' ORDER BY seq")]
+    assert decisions == ["rejected", "approved"]
+
+
 def test_german_template_mail_passes_review_with_english_copy(tm, script):
     script["delivery_watch"] = [[
         ("tool", "send_email", {"supplier_id": "S-1", "template": "shipment_delay",

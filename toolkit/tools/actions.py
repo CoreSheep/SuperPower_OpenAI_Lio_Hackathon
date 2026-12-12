@@ -1,19 +1,25 @@
 """Action tools (doc 03): send_email, reply_email, draft_email, send_rfq, escalate_to_human.
 
 No `to` argument anywhere: the address comes from the supplier row. Bodies are rendered from templates and
-structured facts; the renderer appends the evidence block. Mail leaves only through ctx.outbox (MailTransport).
+structured facts. When the ToolContext has a writer (agent_factory.mail_writer), the model rewrites the mail from a
+prompt filled with the same facts; the template version is the fallback whenever the writer fails, leaves out a
+fact, or the review rejects its mail. Evidence stays in the case record, not in the mail. Mail leaves only through
+ctx.outbox (MailTransport).
 """
 from __future__ import annotations
 
+import csv
 import re
 import sqlite3
 from datetime import date, timedelta
 from decimal import Decimal
+from pathlib import Path
 from typing import Annotated, Any, Literal
 
 from pydantic import BaseModel, Field
 
 from toolkit import casestore as cs
+from toolkit import data
 from toolkit import policy as P
 from toolkit.core import ErrorCode, ToolContext, ToolError, tool
 from toolkit.transport import OutboundMail, case_token, with_case_token
@@ -131,7 +137,7 @@ T: dict[str, dict[str, tuple[str, str]]] = {
         "de": ("Re: Bestellung {order_ref}", "Vielen Dank, Ihre Bestätigung für {part_id} entspricht unserer Bestellung. {note}")},
 }
 SIGNATURE = {"en": "Kind regards,\n{sender}", "de": "Freundliche Grüße\n{sender}"}
-EVIDENCE_HEAD = {"en": "Evidence:", "de": "Nachweise:"}
+GREETING = {"en": ("Dear {name},", "Dear Sir or Madam,"), "de": ("Guten Tag {name},", "Sehr geehrte Damen und Herren,")}
 ENGLISH_COPY = "--- English version ---"
 CHASE_TEMPLATES = ("late_confirmation", "no_reply_followup")
 FINANCIAL_KEYS = ("new_price", "new_unit_price", "ordered_price", "payment_terms", "new_payment_terms", "spend",
@@ -163,9 +169,9 @@ def _slots(facts: EmailFacts, extra: dict, note: str | None) -> dict:
     return slots
 
 
-def render(template: str, lang: str, facts: EmailFacts, evidence: list[EvidenceRef], case_id: str, sender: str,
-           note: str | None = None, extra: dict | None = None, body_override: str | None = None) -> tuple[str, str, str, list[str]]:
-    """Returns (subject, body, lang_used, checks). Evidence block and case token are added here, never by the LLM."""
+def render(template: str, lang: str, facts: EmailFacts, case_id: str, sender: str, note: str | None = None,
+           extra: dict | None = None, body_override: str | None = None, recipient: str = "") -> tuple[str, str, str, list[str]]:
+    """Returns (subject, body, lang_used, checks). The case token is added here, never by the LLM."""
     checks: list[str] = []
     if template not in T:
         raise ToolError(ErrorCode.INVALID_INPUT, f"unknown template {template}", hint=f"Use one of {sorted(T)}")
@@ -181,9 +187,8 @@ def render(template: str, lang: str, facts: EmailFacts, evidence: list[EvidenceR
     body = re.sub(r"[ \t]+", " ", body).strip()
     if "(not specified)" in body:
         checks.append("missing_slots")
-    ev = "\n".join(f"- {e.fact}: {e.value}  (source: {e.source_file}" + (f", row {e.row}" if e.row is not None else "") + ")"
-                   for e in evidence)
-    body = f"{body}\n\n{EVIDENCE_HEAD[used]}\n{ev}\n\n" + SIGNATURE[used].format(sender=sender)
+    hello = GREETING[used][0].format(name=recipient) if recipient else GREETING[used][1]
+    body = f"{hello}\n\n{body}\n\n" + SIGNATURE[used].format(sender=sender)
     return subject, body, used, checks
 
 
@@ -217,9 +222,47 @@ def _supplier(ctx: ToolContext, supplier_id: str) -> dict:
     return dict(row)
 
 
-def _signoff(ctx: ToolContext) -> str:
-    """The lines under "Kind regards,": the signature saved in Settings, else the sending address."""
-    return ((ctx.config or {}).get("mail") or {}).get("signature") or _sender(ctx)
+def _signoff(ctx: ToolContext, people: dict | None = None) -> str:
+    """The lines under "Kind regards,": the signature saved in Settings, else sender name, role, company, address."""
+    p = people or {"sender_email": _sender(ctx)}
+    return ((ctx.config or {}).get("mail") or {}).get("signature") or "\n".join(
+        p[k] for k in ("sender_name", "sender_role", "company", "sender_email") if p.get(k))
+
+
+def _rows(path: Path) -> list[dict]:
+    try:
+        with open(path, newline="", encoding="utf-8-sig") as f:
+            return [{k: (v or "").strip() for k, v in r.items() if k} for r in csv.DictReader(f)]
+    except (OSError, UnicodeDecodeError, csv.Error):
+        return []
+
+
+def _people(ctx: ToolContext, case: dict, sup: dict) -> dict:
+    """Who writes to whom, from the Customer's files under config data_root: the Supplier's profile (contact name,
+    company), the order line's source row (its buyer) and the contacts list (the buyer's role). Without them: no
+    name, and "<Customer> Procurement".
+    ponytail: reads the raw files because the Claims carry no names yet; move into the pipeline once they do."""
+    cfg = ctx.config or {}
+    out = {"recipient_name": "", "recipient_company": sup.get("name") or "", "sender_email": _sender(ctx),
+           "sender_name": f"{str(cfg.get('customer') or '').title()} Procurement".strip(), "sender_role": "",
+           "company": cfg.get("company") or ""}
+    root = Path(cfg["data_root"]) if cfg.get("data_root") else None
+    if root is None or not root.is_dir():
+        return out
+    prof = next((r for p in sorted(root.glob("suppliers/*/profile.csv")) for r in _rows(p)
+                 if r.get("supplier_id") == sup["supplier_id"]), {})
+    out["recipient_name"] = prof.get("contact_name") or ""
+    out["recipient_company"] = prof.get("name") or out["recipient_company"]
+    line = (data.order_rows(ctx.claims_db, case["order_number"], case.get("part_id")) or [None])[0] \
+        if ctx.claims_db is not None and case.get("order_number") else None
+    src = _rows(root / line["src_file"]) if line and line.get("src_file") else []
+    i = int(line.get("src_row") or 0) - 2 if line else -1          # src_row 2 is the first row under the header
+    buyer = src[i].get("buyer", "") if 0 <= i < len(src) else ""
+    if buyer:
+        role = next((r.get("role", "") for p in sorted(root.rglob("*.csv")) for r in _rows(p)
+                     if r.get("name") == buyer and "role" in r), "")
+        out.update(sender_name=buyer, sender_role=role)
+    return out
 
 
 def _sender(ctx: ToolContext) -> str:
@@ -296,17 +339,30 @@ def _lang(sup: dict) -> str:
 
 
 def _deliver(ctx: ToolContext, case: dict, sup: dict, *, template: str, subject: str, body: str, key: str,
-             to_state: str | None, in_reply_to: str | None = None, tool_name: str) -> EmailRef:
-    """Send through the transport, store the message row and apply the transition in one commit."""
+             to_state: str | None, in_reply_to: str | None = None, tool_name: str,
+             written: tuple[str, str] | None = None, path: str = "template") -> EmailRef:
+    """Send through the transport, store the message row and apply the transition in one commit. A written mail
+    goes first; if the review rejects it, the template mail goes instead. `path` records which one left."""
     con = _con(ctx)
     cid = case["case_id"]
     thread = f"CASE-{cid}"
     if to_state and (case["state"], to_state) not in cs._T:
         raise ToolError(ErrorCode.NOT_ALLOWED, f"cannot send in state {case['state']}",
                         hint=f"Allowed next states: {cs.legal_targets(case['state'], 'agent')}")
-    mail = OutboundMail(sender=_sender(ctx), to=sup["email"], subject=subject, body=body, thread_id=thread,
-                        in_reply_to=in_reply_to, headers={"X-Case-Id": cid})
-    mid, status = _transport_send(ctx, mail)
+
+    def mail(subj: str, text: str) -> OutboundMail:
+        return OutboundMail(sender=_sender(ctx), to=sup["email"], subject=subj, body=text, thread_id=thread,
+                            in_reply_to=in_reply_to, headers={"X-Case-Id": cid})
+    sent = None
+    if written:
+        try:
+            sent = _transport_send(ctx, mail(*written))
+            subject, body, path = *written, "written"
+        except ToolError as e:
+            if not e.message.startswith("review:"):
+                raise
+            path = f"template (written mail rejected by {e.message})"[:300]
+    mid, status = sent or _transport_send(ctx, mail(subject, body))
     now = ctx.now()
     mid_row = cs.add_message(con, case_id=cid, direction="out", supplier_id=sup["supplier_id"], status="sent",
                              subject=subject, body=body, channel_msg_id=mid, in_reply_to=in_reply_to,
@@ -314,10 +370,10 @@ def _deliver(ctx: ToolContext, case: dict, sup: dict, *, template: str, subject:
     actor = f"agent:{ctx.agent_id}" if ctx.agent_id else "agent"
     if to_state:
         cs.transition(con, cid, to_state, actor=actor, note=f"{template} sent", now=now, tool=tool_name,
-                      extra_audit={"message_id": mid_row})
+                      extra_audit={"message_id": mid_row, "mail": path})
     else:
         cs.audit_write(con, actor=actor, case_id=cid, tool=tool_name, decision="sent", now=now, commit=False,
-                       state_before=case["state"], state_after=case["state"], output={"message_id": mid_row},
+                       state_before=case["state"], state_after=case["state"], output={"message_id": mid_row, "mail": path},
                        idempotency_key=key)
         con.commit()
     return EmailRef(message_id=mid_row, thread_id=thread, status=status)
@@ -335,13 +391,100 @@ def _extra(ctx: ToolContext, case: dict) -> dict:
     return {k: v for k, v in ex.items() if v != ""}
 
 
+LABELS = {"qty": "ordered quantity", "confirmed_qty": "quantity in the Supplier's confirmation",
+          "requested_date": "delivery date in our order", "old_date": "delivery date in our order",
+          "new_date": "arrival date the Supplier's latest data shows",
+          "need_date": "Run-out Day: the day our production runs out of this part without this delivery",
+          "ordered_price": "unit price in the Supplier's confirmation", "contract_price": "agreed unit price",
+          "first_sent_date": "date of our first email", "target_price": "target unit price",
+          "new_price": "new unit price a person at our company approved",
+          "new_quantity": "new quantity a person at our company approved"}
+PURPOSE = {
+    "late_confirmation": "We have not received their order confirmation. Ask them to confirm quantity, price and delivery date.",
+    "shipment_delay": "Their latest data shows the delivery arriving later than ordered. Ask whether they can ship "
+                      "earlier or send a partial delivery first, and for the earliest date they can commit to.",
+    "price_pushback": "Their confirmation shows a different price than our agreed terms. Ask them to confirm the agreed "
+                      "price or explain the basis for the change. Do not accept or counter any price.",
+    "quantity_query": "Their confirmation shows a different quantity than we ordered. Ask them to confirm the ordered "
+                      "quantity or tell us the reason for the difference.",
+    "no_reply_followup": "We wrote before and have no answer yet. Remind them politely and ask for a reply.",
+    "rfq": "Ask for a quotation (price, lead time, earliest delivery date). Make clear it is a request, not an order.",
+    "accept": "Thank them and note their confirmation as stated.",
+    "counter": "Restate our agreed terms and ask them to keep to them.",
+    "clarify": "Answer or ask exactly what the ask line says.",
+    "thanks_close": "Thank them: their confirmation matches our order, nothing more is needed.",
+}
+FACT = re.compile(r"\d[\d.,-]*")
+
+
+def _mentions(text: str, v: str) -> bool:
+    """v (an ISO date or a figure) appears in text as written, as '16 December 2026', or with thousands commas."""
+    forms = {v}
+    try:
+        d = date.fromisoformat(v)
+        forms |= {f"{d.day} {d:%B %Y}", f"{d:%B} {d.day}, {d.year}"}
+    except ValueError:
+        try:
+            n = float(v)
+            forms |= {f"{n:g}", f"{n:,g}", f"{n:,.2f}", f"{n:.2f}"}
+        except ValueError:
+            pass
+    return any(f in text for f in forms)
+
+
+def _write(ctx: ToolContext, case: dict, sup: dict, template: str, facts: EmailFacts, slots: dict, people: dict,
+           standard: str) -> tuple[tuple[str, str] | None, str]:
+    """Ask ctx.writer for a human mail from this case's facts. ((subject, body), "written") or (None, why not)."""
+    if ctx.writer is None:
+        return None, "template"
+    part = (data.query(ctx.claims_db, "select name from part where part_id=?", (facts.part_id,)) or [{}])[0] \
+        if ctx.claims_db is not None else {}
+    keys = [k for k in (*facts.values, "requested_date", "need_date", "first_sent_date") if slots.get(k)]
+    lines = [("order and line", slots["order_ref"]), ("part number", facts.part_id), ("part name", part.get("name")),
+             *[(LABELS.get(k, k.replace("_", " ")), slots[k]) for k in dict.fromkeys(keys)],
+             ("line stopper", "yes: without this part our assembly line stops" if case.get("trigger_type") == "line_stopper" else None),
+             ("reply by", str(facts.deadline) if facts.deadline else None), ("what we ask", facts.ask), ("note", slots.get("note"))]
+    must = [str(v) for k, v in [*facts.values.items(), ("deadline", facts.deadline)] if v and FACT.fullmatch(str(v))]
+    brief = {"template": template, "purpose": PURPOSE.get(template, ""), "language": _lang(sup) or "en",
+             "facts": "\n".join(f"- {k}: {v}" for k, v in lines if v), "must_include": must,
+             "standard_text": standard, **people}
+    try:
+        w = ctx.writer(brief)
+        local, english, subject = (str(w.get(k) or "").strip() for k in ("body_local", "body_english", "subject"))
+    except Exception as e:   # noqa: BLE001 - any writer failure means the template goes
+        return None, f"template (writer failed: {type(e).__name__})"
+    lang = brief["language"]
+    english = english or (local if lang == "en" else "")
+    if not (local and english and subject):
+        return None, "template (writer returned an empty part)"
+    if missing := [v for v in must if not _mentions(english, v)]:
+        return None, f"template (written mail leaves out {', '.join(missing)})"
+    if ACCEPT_LANG.search(f"{subject}\n{local}\n{english}"):
+        return None, "template (written mail uses accept wording)"
+    body = local if lang == "en" else f"{local}\n\n{ENGLISH_COPY}\n{english}"
+    return (with_case_token(subject, case["case_id"]), f"{body}\n\n{_signoff(ctx, people)}"), "written"
+
+
+def _compose(ctx: ToolContext, case: dict, sup: dict, template: str, facts: EmailFacts, note: str | None,
+             extra: dict, body_override: str | None = None):
+    """Template mail plus, when a writer is set, the written one: (subject, body, lang, checks, written, path)."""
+    people = _people(ctx, case, sup)
+    subject, body, lang, checks = render(template, _lang(sup), facts, case["case_id"], _signoff(ctx, people), note,
+                                         extra, body_override, people["recipient_name"])
+    if body_override or "missing_slots" in checks:
+        return subject, body, lang, checks, None, "template"
+    standard = T[template]["en"][1].format_map(_Safe(_slots(facts, extra, note)))
+    written, path = _write(ctx, case, sup, template, facts, _slots(facts, extra, note), people, standard)
+    return subject, body, lang, checks, written, path
+
+
 def _prepare(ctx: ToolContext, case: dict, sup: dict, template: str, facts: EmailFacts, evidence: list[EvidenceRef],
-             note: str | None, body_override: str | None = None) -> tuple[str, str, str, list[str]]:
+             note: str | None, body_override: str | None = None):
     _need_evidence(evidence)
     _financial_guard(ctx, case, template, facts, [note, body_override])
     extra = _extra(ctx, case)
     extra.update({k: v for k, v in facts.values.items()})
-    return render(template, _lang(sup), facts, evidence, case["case_id"], _signoff(ctx), note, extra, body_override)
+    return _compose(ctx, case, sup, template, facts, note, extra, body_override)
 
 
 @tool(layer="action", side_effect="write", approval="none")
@@ -352,7 +495,7 @@ def draft_email(ctx: ToolContext, case_id: str, supplier_id: str, template: str,
     awaiting_human (approval). Free text (body_override) passes the same checks as templates."""
     case = _case(ctx, case_id)
     sup = _supplier(ctx, supplier_id)
-    subject, body, lang, checks = _prepare(ctx, case, sup, template, facts, evidence, None, body_override)
+    subject, body, lang, checks, _w, _p = _prepare(ctx, case, sup, template, facts, evidence, None, body_override)
     key = _key(ctx, case_id, "draft_email", template, supplier_id)
     con = _con(ctx)
     prev = con.execute("SELECT message_id FROM message WHERE case_id=? AND idempotency_key=?", (case_id, key)).fetchone()
@@ -407,9 +550,9 @@ def send_email(ctx: ToolContext, case_id: str, supplier_id: str, template: Templ
                 "awaiting_reply": "awaiting_reply" if template in CHASE_TEMPLATES else None}.get(st, "ILLEGAL")
     if to_state == "ILLEGAL":
         raise ToolError(ErrorCode.NOT_ALLOWED, f"cannot send in state {st}", hint="The case waits for a person or is closed.")
-    subject, body, _lang_used, _checks = _prepare(ctx, case, sup, template, facts, evidence, note)
+    subject, body, _lang_used, _checks, written, path = _prepare(ctx, case, sup, template, facts, evidence, note)
     return _deliver(ctx, case, sup, template=template, subject=subject, body=body, key=key, to_state=to_state,
-                    tool_name="send_email")
+                    tool_name="send_email", written=written, path=path)
 
 
 @tool(layer="action", side_effect="external_send", approval="recommend")
@@ -429,12 +572,12 @@ def reply_email(ctx: ToolContext, case_id: str, in_reply_to: str, template: Repl
         raise ToolError(ErrorCode.NOT_FOUND, f"no inbound message {in_reply_to} in this case",
                         hint="Use a message_id from case_get(include_thread=true).")
     sup = _supplier(ctx, orig["supplier_id"])
-    subject, body, _l, _c = _prepare(ctx, case, sup, template, facts, evidence, note)
     if case["state"] not in ("reply_received", "sourcing"):
         raise ToolError(ErrorCode.NOT_ALLOWED, f"cannot reply in state {case['state']}")
+    subject, body, _l, _c, written, path = _prepare(ctx, case, sup, template, facts, evidence, note)
     to_state = None if (template == "thanks_close" or case["state"] == "sourcing") else "awaiting_reply"
     return _deliver(ctx, case, sup, template=template, subject=subject, body=body, key=key, to_state=to_state,
-                    in_reply_to=orig["channel_msg_id"], tool_name="reply_email")
+                    in_reply_to=orig["channel_msg_id"], tool_name="reply_email", written=written, path=path)
 
 
 @tool(layer="action", side_effect="external_send", approval="recommend")
@@ -487,10 +630,11 @@ def send_rfq(ctx: ToolContext, case_id: str, candidate_supplier_ids: list[str], 
         extra.update(facts.values)
         extra["deadline"] = str(ctx.now().date() + timedelta(days=3))
         facts = facts.model_copy(update={"deadline": date.fromisoformat(extra["deadline"])})
-        subject, body, _l, _c = render("rfq", _lang(sup), facts, evidence, case_id, _signoff(ctx), None, extra)
         state = cs.get_case(con, case_id)
+        subject, body, _l, _c, written, path = _compose(ctx, state, sup, "rfq", facts, None, extra)
         ref = _deliver(ctx, state, sup, template="rfq", subject=subject, body=body, key=key,
-                       to_state="sourcing" if state["state"] != "sourcing" else None, tool_name="send_rfq")
+                       to_state="sourcing" if state["state"] != "sourcing" else None, tool_name="send_rfq",
+                       written=written, path=path)
         cs.set_candidate(con, case_id, sid, "rfq_sent", now=ctx.now())
         out.append(ref)
     return RfqResult(refs=out)

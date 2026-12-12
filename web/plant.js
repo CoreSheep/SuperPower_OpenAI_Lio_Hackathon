@@ -88,8 +88,9 @@ const COUNTRY = {
   ZA: ["South Africa", -29.0, 24.5, "AF"], MA: ["Morocco", 31.8, -6.8, "AF"], EG: ["Egypt", 26.5, 30.0, "AF"], TN: ["Tunisia", 34.0, 9.5, "AF"],
   AU: ["Australia", -25.5, 134.0, "OC"], NZ: ["New Zealand", -41.5, 172.5, "OC"],
 };
-const CONTINENT = { EU: ["Europe", 57.5, 24.0], AS: ["Asia", 47.0, 92.0], NA: ["North America", 48.0, -102.0],
-  SA: ["South America", -18.0, -58.0], AF: ["Africa", 6.0, 20.0], OC: ["Oceania", -24.0, 140.0] };
+// each continent has its own muted colour; its countries are written in it, so a region reads at a glance
+const CONTINENT = { EU: ["Europe", 57.5, 24.0, "#4f7d6b"], AS: ["Asia", 47.0, 92.0, "#b0603f"], NA: ["North America", 48.0, -102.0, "#4a6d8c"],
+  SA: ["South America", -18.0, -58.0, "#8a6d2f"], AF: ["Africa", 6.0, 20.0, "#9a5a72"], OC: ["Oceania", -24.0, 140.0, "#3f7f86"] };
 
 // where a Shipment is now: on its own lane, as far along as today sits between departure and arrival
 function onLane(chain, etd, eta, today) {
@@ -392,12 +393,6 @@ dossier.addEventListener("click", (e) => {
   else if (t.dataset.case) openCase(t.dataset.case);
   else if (t.dataset.filter) { const s = place("s:" + t.dataset.filter)?.data; if (s) filterSupplier(s.supplier_id, s.name); }
 });
-document.getElementById("places-list").addEventListener("click", (e) => {
-  const t = e.target.closest("[data-fly]");
-  if (!t) return;
-  setDash(false);   // the dashboard turns back into the globe, which flies to the place as it grows
-  focus(t.dataset.fly);
-});
 
 // the dashboard replaces the globe: leave any zoomed-in place first and give it a spin on the way out
 export function enterDash() {
@@ -414,7 +409,6 @@ export function spinOnce() {
 }
 export function home() { if (focusKey) unfocus(); spinOnce(); }
 export const isZoomed = () => !!focusKey || !!g?.isZoomed?.();
-document.getElementById("place-search").addEventListener("input", () => renderPlaces());
 
 // ---- draw -----------------------------------------------------------------------------------
 function draw() {
@@ -443,12 +437,13 @@ function draw() {
   const pp = plant && add("plant", "plant", plant.lat, plant.lon, ACCENT, plant, 1.007);
   // the countries we buy from (and the plant's), and the continents they sit on
   const codes = new Set([...sups.map((x) => x.country), plant?.country].filter((c) => c && COUNTRY[c]));
-  const geo = (text, lat, lon, kind) => {
+  const geo = (text, lat, lon, kind, color) => {
     const e = document.createElement("div"); e.className = `geo ${kind}`; e.textContent = text; e.setAttribute("aria-hidden", "true");
+    e.style.color = kind === "continent" ? `color-mix(in srgb, ${color} 62%, transparent)` : color;
     el.appendChild(e); geoLabels.push({ el: e, pos: latLon(lat, lon, 1.004) });
   };
-  for (const c of new Set([...codes].map((c) => COUNTRY[c][3]))) geo(...CONTINENT[c], "continent");
-  for (const c of codes) geo(COUNTRY[c][0], COUNTRY[c][1], COUNTRY[c][2], "country");
+  for (const c of new Set([...codes].map((c) => COUNTRY[c][3]))) { const [name, lat, lon, color] = CONTINENT[c]; geo(name, lat, lon, "continent", color); }
+  for (const c of codes) { const [name, lat, lon, cont] = COUNTRY[c]; geo(name, lat, lon, "country", CONTINENT[cont][3]); }
   const sp = Object.fromEntries(sups.map((s) => [s.supplier_id, add("supplier", s.supplier_id, s.lat, s.lon, RISK[s.open_cases ? s.risk : "none"], s)]));
   const ports = Object.fromEntries((data.ports || []).map((x) => [x.code, add("port", x.code, x.lat, x.lon, PORT, x, 1.004)]));
   const chainOf = (s) => {
@@ -519,43 +514,7 @@ function draw() {
   const head = document.getElementById("globe-head");
   head.innerHTML = `<span><b>${moving}</b> on the way</span><span class="${stoppers ? "risk-high" : ""}"><b>${stoppers}</b> Line Stoppers</span>
     <span><b>${data.suppliers.length}</b> Suppliers${sups.length < data.suppliers.length ? ` <span class="muted">(${sups.length} on the map)</span>` : ""}</span>`;
-  renderPlaces();
-  renderParts({ parts, hint: data.partsHint });
   if (focusKey && byKey.has(focusKey)) focus(focusKey, false); else if (focusKey) unfocus(); else applyFocus();
-}
-
-function renderPlaces() {
-  const q = document.getElementById("place-search").value.trim().toLowerCase();
-  const order = { high: 0, medium: 1, low: 2, none: 3 };
-  const lvl = (d) => d.open_cases ? (d.risk === "none" ? "low" : d.risk) : "none";
-  const match = (d) => !q || [d.name, d.city, d.country, d.supplier_id].some((x) => String(x || "").toLowerCase().includes(q));
-  const pp = places.find((p) => p.kind === "plant");
-  const sups = places.filter((p) => p.kind === "supplier" && match(p.data))
-    .sort((a, b) => order[lvl(a.data)] - order[lvl(b.data)] || a.data.name.localeCompare(b.data.name));
-  const item = (p, name, sub, dot, right) => `<button class="place ${p.key === focusKey ? "on" : ""}" data-fly="${esc(p.key)}"><i class="dot ${dot}"></i>
-    <span class="a">${esc(name)}<small>${esc(sub)}</small></span><span class="b">${right}</span></button>`;
-  const list = (pp && match(pp.data) ? item(pp, pp.data.name, [pp.data.city, "Plant"].filter(Boolean).join(" · "), "accent", "") : "")
-    + sups.map((p) => item(p, p.data.name, [p.data.city, p.data.country].filter(Boolean).join(", "), lvl(p.data),
-        p.data.open_cases ? `<span class="risk-${esc(lvl(p.data))}">${plural(p.data.open_cases, "case")}</span>` : "")).join("");
-  document.getElementById("places-list").innerHTML = list
-    || `<div class="note">${q ? "Nothing matches that search." : "No locations with coordinates yet."}</div>`;
-}
-
-function renderParts({ parts: list, hint }) {
-  const box = document.getElementById("stock");
-  if (!list.length) { box.innerHTML = `<div class="note">${esc(hint || "No Parts yet.")}</div>`; return; }
-  const days = list.map((p) => daysTo(p.run_out_day)).filter((d) => d != null);
-  const max = Math.min(60, Math.max(14, ...days));
-  const pct = (x) => `${Math.max(2, Math.min(100, (x / max) * 100))}%`;
-  box.innerHTML = (hint ? `<div class="note">${esc(hint)}</div>` : "") + list.map((p) => {
-    const d = daysTo(p.run_out_day), stop = p.line_stoppers.length > 0, risk = runOutRisk(p.run_out_day, stop);
-    const why = p.line_stoppers.map((s) => `Order ${s.order_number} expected ${s.expected_arrival}`).join("; ");
-    return `<div class="bar" title="${esc(p.part_id)} · Stock ${esc(p.stock ?? "–")} · use ${esc(p.daily_use ?? "–")}/day${why ? ` · ${esc(why)}` : ""}${p.note ? ` · ${esc(p.note)}` : ""}">
-      <div class="t"><span class="name">${esc(p.name || p.part_id)}</span>
-        <span class="num">${p.run_out_day ? `<b class="risk-${risk}">${fmtDate(p.run_out_day)}</b> <span class="muted">${d} d</span>` : `<span class="muted">${p.note ? "see note" : "covered"}</span>`}${stop ? `<span class="stop">Line Stopper</span>` : ""}${p.open_cases ? `<span class="cases">${p.open_cases}</span>` : ""}</span></div>
-      <div class="track">${d != null ? `<div class="fill ${risk}" style="width:${pct(d)}"></div>` : ""}</div>
-    </div>`;
-  }).join("");
 }
 
 let noGlobe = null;  // why the globe cannot draw in this browser; then the sidebar is the app
