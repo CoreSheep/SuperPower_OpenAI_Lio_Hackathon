@@ -544,7 +544,7 @@ def test_account_is_a_profile_saved_beside_the_settings(env, tmp_path, monkeypat
     from data_factory import sync
     monkeypatch.setattr(sync, "SETTINGS", tmp_path / "settings.json")
     c.put("/api/settings", json={"agent_name": "Ava", "DATA_API_URL": "https://data.test"})
-    assert c.get("/api/account").json()["name"] == ""
+    assert c.get("/api/account").json()["name"] == "Jiufeng Li"   # the default until someone saves a name
     assert c.put("/api/account", json={"name": "Dana", "birthday": "17.05.1990"}).status_code == 400
     r = c.put("/api/account", json={"name": " Dana Kim ", "birthday": "1990-05-17", "password": "x"}).json()
     assert r["name"] == "Dana Kim" and r["birthday"] == "1990-05-17" and "password" not in r   # a profile, no login

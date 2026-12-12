@@ -581,6 +581,7 @@ function showAccount(a) {
   $("#acct-name").textContent = a.name || "Account";
   $("#acct-av").textContent = (a.name || "Account").split(/\s+/).map((w) => w[0]).slice(0, 2).join("").toUpperCase();
 }
+const AVATAR = "/avatar.jpg";   // the profile photo; the initials stay underneath for screen readers and if it fails to load
 
 async function loadAccount() {
   const box = $("#account");
@@ -590,7 +591,7 @@ async function loadAccount() {
   }
   showAccount(a);
   const field = (name, label, type, attrs) => `<label>${label}<input name="${name}" type="${type}" value="${esc(a[name])}" maxlength="200" ${attrs}></label>`;
-  box.innerHTML = `<header class="d-head"><div class="crumbs">Who is using this app</div><h2>Account</h2></header>
+  box.innerHTML = `<header class="d-head acct-head"><img class="av-photo" src="${AVATAR}" alt="" width="64" height="64"><div><div class="crumbs">Who is using this app</div><h2>${esc(a.name || "Account")}</h2></div></header>
     <form class="settings">
       <section class="mtile"><h3>About you</h3>
         ${field("name", "Name", "text", `placeholder="Your full name" autocomplete="name"`)}

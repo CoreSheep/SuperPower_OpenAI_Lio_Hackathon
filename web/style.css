@@ -617,3 +617,7 @@ dialog.confirm h3 { margin: 0 0 6px; font-size: 18px; }
 dialog.confirm .muted { margin: 0 0 16px; }
 dialog.confirm .choice { display: grid; gap: 4px; padding: 12px 14px; border-radius: 12px; background: #eef4ef; margin-bottom: 20px; white-space: pre-wrap; }
 dialog.confirm .n-btns { display: flex; justify-content: flex-end; gap: 8px; }
+
+#acct-av { background: var(--sage) url(/avatar.jpg) center / cover; color: transparent; }
+.acct-head { display: flex; align-items: center; gap: 16px; }
+.av-photo { width: 64px; height: 64px; border-radius: 50%; object-fit: cover; flex: none; }
