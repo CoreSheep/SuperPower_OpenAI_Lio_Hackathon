@@ -539,6 +539,20 @@ def test_settings_save_sign_off_and_keep_the_token_secret(env, tmp_path, monkeyp
     assert actions._signoff(ToolContext("c1", config={"mail": {"sender": "a@x.test"}})) == "a@x.test"
 
 
+def test_account_is_a_profile_saved_beside_the_settings(env, tmp_path, monkeypatch):
+    c, b, m = env
+    from data_factory import sync
+    monkeypatch.setattr(sync, "SETTINGS", tmp_path / "settings.json")
+    c.put("/api/settings", json={"agent_name": "Ava", "DATA_API_URL": "https://data.test"})
+    assert c.get("/api/account").json()["name"] == ""
+    assert c.put("/api/account", json={"name": "Dana", "birthday": "17.05.1990"}).status_code == 400
+    r = c.put("/api/account", json={"name": " Dana Kim ", "birthday": "1990-05-17", "password": "x"}).json()
+    assert r["name"] == "Dana Kim" and r["birthday"] == "1990-05-17" and "password" not in r   # a profile, no login
+    assert c.get("/api/account").json() == r and sync.settings()["agent_name"] == "Ava"
+    c.put("/api/settings", json={"agent_name": "Ava", "DATA_API_URL": "https://data.test"})
+    assert c.get("/api/account").json()["name"] == "Dana Kim"   # neither form clears the other
+
+
 def test_a_colleague_asked_to_fix_the_records_gets_one_email_and_their_reply_wakes_the_agent(env):
     c, b, m = env
     from app import colleagues as col
