@@ -757,7 +757,7 @@ function needCard(n) {
   if (n.handover) {   // the headline stays visible; what is known so far folds away so the card stays short
     const [first, ...rest] = String(n.handover).split("\n");
     body = `<p class="dnote">${esc(first)}</p>`
-      + (rest.length ? `<details class="known"><summary>What is known so far</summary><p class="dnote">${esc(rest.join("\n").trim())}</p></details>` : "") + body;
+      + (rest.length ? `<details class="known" data-k="${esc(n.case_id)}" ${openKnown.has(n.case_id) ? "open" : ""}><summary>What is known so far</summary><p class="dnote">${esc(rest.join("\n").trim())}</p></details>` : "") + body;
   }
   else if (n.round && n.round <= n.cap) body += `<div class="muted owner">Question ${n.round} of ${n.cap} to people${n.default ? ` · with no reply by ${esc(n.default.due)}: ${esc(n.default.label)}` : ""}</div>`;
   if (n.asked) body += `<div class="muted owner">Emailed to ${esc(n.asked)}: their reply acts on it, or act here</div>`;
@@ -768,9 +768,16 @@ function needCard(n) {
     <footer>${foot}<button class="btn ghost" data-do="open">Open case</button></footer></article>`;
 }
 
+// The task cards are rebuilt on every refresh: remember which "known so far" sections are open so they stay open.
+const openKnown = new Set();
+$("#needs").addEventListener("toggle", (e) => {
+  const d = e.target;
+  if (d.matches?.("details.known")) d.open ? openKnown.add(d.dataset.k) : openKnown.delete(d.dataset.k);
+}, true);   // toggle does not bubble
+
 function renderInbox() {
   const n = inbox.needs.length;
-  const typing = [...document.querySelectorAll("#needs input")].some((i) => i.value || i === document.activeElement);   // never wipe an answer being typed
+  const typing = [...document.querySelectorAll("#needs input, #needs textarea")].some((i) => i.value || i === document.activeElement);   // never wipe an answer being typed
   if (!typing) $("#needs").innerHTML = n ? inbox.needs.map(needCard).join("")
     : `<div class="all-clear"><b>Nothing is waiting for you</b><span>When the agent needs a confirmation, an answer or a decision, it appears here first.</span></div>`;
   $("#needs-sub").textContent = n ? `${n} ${n === 1 ? "case" : "cases"} paused until you respond. Line Stoppers come first.` : "";
