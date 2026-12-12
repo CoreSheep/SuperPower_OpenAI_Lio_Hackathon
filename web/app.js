@@ -63,6 +63,17 @@ function confirmNote({ title, body = "", yes = "Confirm", no = "Cancel" }) {
     n.querySelector("[data-yes]").focus({ preventScroll: true });
   });
 }
+// A decision is final for the case, so it waits for a yes in a modal window. Resolves true or false; Esc is no.
+function confirmDialog({ title, about = "", choice = "", detail = "", yes = "Confirm", no = "Cancel" }) {
+  const d = document.createElement("dialog");
+  d.className = "confirm";
+  d.innerHTML = `<form method="dialog"><h3>${esc(title)}</h3>${about ? `<p class="muted">${esc(about)}</p>` : ""}
+    <div class="choice"><b>${esc(choice)}</b>${detail ? `<span>${esc(detail)}</span>` : ""}</div>
+    <div class="n-btns"><button class="btn" value="no">${esc(no)}</button><button class="btn primary" value="yes" autofocus>${esc(yes)}</button></div></form>`;
+  document.body.append(d);
+  d.showModal();
+  return new Promise((resolve) => d.addEventListener("close", () => { resolve(d.returnValue === "yes"); d.remove(); }, { once: true }));
+}
 // "Order 4500318937/00010 · C-2026-000001": which order a notification is about
 const caseOrderRef = (id) => { const c = (ui.cases || []).find((x) => x.case_id === id);
   return c?.order_number ? `Order ${c.order_number}${c.line_number ? `/${c.line_number}` : ""} · ${id}` : id; };
@@ -674,6 +685,7 @@ export const dashOpen = () => document.body.classList.contains("dashing");
 
 export function setDash(open) {
   if (open === dashOpen()) return;
+  if (!open) history.replaceState(null, "", location.pathname + location.search);
   document.body.classList.toggle("dashing", open);
   dash.inert = !open;
   $("#menu").setAttribute("aria-expanded", String(open));
@@ -682,6 +694,7 @@ export function setDash(open) {
 }
 export function showTab(name) {
   ui.tab = name;
+  history.replaceState(null, "", "#" + (name === "detail" ? "case/" + encodeURIComponent(ui.selected) : name));   // a reload lands back here
   const section = name === "detail" ? ui.backTo || "cases" : name;
   const tabs = [...document.querySelectorAll(".view")];
   tabs.forEach((t) => t.classList.toggle("active", t.dataset.tab === section));
@@ -797,6 +810,8 @@ $("#needs").addEventListener("click", async (e) => {
   if (!b) return;
   const id = b.closest(".need").dataset.case, act = b.dataset.do;
   if (act === "open") return openCase(id);
+  if (act === "decide" && !(await confirmDialog({ title: "Confirm your decision", about: `${caseName(id)} · ${caseOrderRef(id)}`,
+    choice: b.querySelector("b")?.textContent || "", detail: b.querySelector("span:last-child")?.textContent || "", yes: "Confirm decision" }))) return;
   const ok = await busy(b, async () => {
     const r = await api(`/api/cases/${encodeURIComponent(id)}/${act}`, { method: "POST", body: JSON.stringify({ option: b.dataset.opt }) });
     notify(act === "approve" ? { title: DONE.approve, body: caseName(id), caseId: id }
@@ -812,6 +827,8 @@ $("#needs").addEventListener("submit", async (e) => {
     const answer = own.answer.value.trim();
     if (!answer) return own.answer.focus();
     const id = own.closest(".need").dataset.case;
+    if (!(await confirmDialog({ title: "Send your instruction to the agent?", about: `${caseName(id)} · ${caseOrderRef(id)}`,
+      choice: answer, yes: "Send" }))) return;
     const done = await busy(own.querySelector("button"), () => api(`/api/cases/${encodeURIComponent(id)}/decide`, { method: "POST", body: JSON.stringify({ answer }) }));
     if (done) { notify({ title: "Your instruction is saved", body: `${caseName(id)}: back to the agent. Run it to act on it.`, caseId: id }); await refresh(); }
     return;
@@ -838,5 +855,10 @@ api("/api/meta").then((m) => {
   ui.meta = m;
   if (m.customer) { $("#customer").textContent = sentence(m.customer); $("#customer").hidden = false; }
 }).catch(() => {}).then(refresh);
+{
+  const [tab, id] = location.hash.slice(1).split("/");
+  if (tab === "case" && id) openCase(decodeURIComponent(id));
+  else if (["overview", "cases", "money", "data", "settings"].includes(tab)) showTab(tab);
+}
 setInterval(() => { loadEvents().catch(() => {}); loadInbox(); }, 8000);
 setInterval(() => { api("/api/cases").then((l) => { announceNewCases(l); ui.cases = l; syncRunning(l); }).catch(() => {}); }, 3000);

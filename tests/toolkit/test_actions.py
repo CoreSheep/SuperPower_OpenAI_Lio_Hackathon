@@ -308,8 +308,8 @@ def _root(tmp_path):
 def _writer(briefs, **over):
     def w(brief):
         briefs.append(brief)
-        out = {"subject": "Bestellung PO-100/1: Bestätigung", "body_local": "Guten Tag Anna Berg, bitte bis 2026-03-05.",
-               "body_english": "Dear Anna Berg, please confirm 1000 pieces by 5 March 2026; we need them on 2026-03-09."}
+        out = {"subject": "Bestellung PO-100/1: Bestätigung", "body_local": "Bitte bis 2026-03-05.",
+               "body_english": "Please confirm 1000 pieces by 5 March 2026; we need them on 2026-03-09."}
         if isinstance(over.get("fail"), Exception):
             raise over["fail"]
         return {**out, **over}
@@ -327,8 +327,8 @@ def test_written_mail_goes_out_with_named_signature_and_is_logged(env, tmp_path)
     assert b["must_include"] == ["1000", "2026-03-09", "2026-03-05"] and "Impeller" in b["facts"] and "line stopper" in b["facts"]
     m = tr.sent[0]
     assert parse_case_token(m.subject) == case["case_id"] and m.subject.startswith("Bestellung PO-100/1")
-    assert m.body.startswith("Guten Tag Anna Berg") and "--- English version ---\nDear Anna Berg" in m.body
-    assert m.body.endswith("Mei Lin\nBuyer (Castings)\nAcme Corporation\nbuyer@acme.example")
+    assert m.body.startswith("Guten Tag Anna Berg,\n\nBitte") and "--- English version ---\nPlease confirm" in m.body
+    assert m.body.endswith("Freundliche Grüße\nMei Lin\nBuyer (Castings)\nAcme Corporation\nbuyer@acme.example")
     assert "erp_orders.csv" not in m.body and "source:" not in m.body
     audit = con.execute("select input from audit_log where tool='send_email' and decision='transition'").fetchone()[0]
     assert '"mail": "written"' in audit
@@ -354,7 +354,7 @@ def test_template_goes_when_review_rejects_the_written_mail(env, tmp_path):
         is_dry_run = True
 
         def send(self, msg):
-            if "Dear Anna" in msg.body:
+            if "1000 pieces" in msg.body:
                 raise ta.ToolError(ta.ErrorCode.NOT_ALLOWED, "review: dates not in this case's data: 2026-04-30")
             return tr.send(msg)
     r = run(ta.send_email, mk(config=_root(tmp_path), writer=_writer([]), outbox=Review()), case_id=case["case_id"],

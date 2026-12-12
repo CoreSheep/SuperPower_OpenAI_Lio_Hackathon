@@ -449,7 +449,7 @@ def _mentions(text: str, v: str) -> bool:
 
 
 def _write(ctx: ToolContext, case: dict, sup: dict, template: str, facts: EmailFacts, slots: dict, people: dict,
-           standard: str) -> tuple[tuple[str, str] | None, str]:
+           standard: dict) -> tuple[tuple[str, str] | None, str]:
     """Ask ctx.writer for a human mail from this case's facts. ((subject, body), "written") or (None, why not)."""
     if ctx.writer is None:
         return None, "template"
@@ -463,7 +463,7 @@ def _write(ctx: ToolContext, case: dict, sup: dict, template: str, facts: EmailF
     must = [str(v) for k, v in [*facts.values.items(), ("deadline", facts.deadline)] if v and FACT.fullmatch(str(v))]
     brief = {"template": template, "purpose": PURPOSE.get(template, ""), "language": _lang(sup) or "en",
              "facts": "\n".join(f"- {k}: {v}" for k, v in lines if v), "must_include": must,
-             "standard_text": standard, **people}
+             "standard_text": standard["en"], "standard_text_local": standard.get("local", ""), **people}
     try:
         w = ctx.writer(brief)
         local, english, subject = (str(w.get(k) or "").strip() for k in ("body_local", "body_english", "subject"))
@@ -477,8 +477,11 @@ def _write(ctx: ToolContext, case: dict, sup: dict, template: str, facts: EmailF
         return None, f"template (written mail leaves out {', '.join(missing)})"
     if ACCEPT_LANG.search(f"{subject}\n{local}\n{english}"):
         return None, "template (written mail uses accept wording)"
+    lang = lang if lang in GREETING else "en"     # greeting and closing from the reviewed templates, as in render
+    hello = GREETING[lang][0].format(name=people["recipient_name"]) if people.get("recipient_name") else GREETING[lang][1]
     body = local if lang == "en" else f"{local}\n\n{ENGLISH_COPY}\n{english}"
-    return (with_case_token(subject, case["case_id"]), f"{body}\n\n{_signoff(ctx, people)}"), "written"
+    return (with_case_token(subject, case["case_id"]),
+            f"{hello}\n\n{body}\n\n{SIGNATURE[lang].format(sender=_signoff(ctx, people))}"), "written"
 
 
 def _compose(ctx: ToolContext, case: dict, sup: dict, template: str, facts: EmailFacts, note: str | None,
@@ -489,8 +492,11 @@ def _compose(ctx: ToolContext, case: dict, sup: dict, template: str, facts: Emai
                                          extra, body_override, people["recipient_name"])
     if body_override or "missing_slots" in checks:
         return subject, body, lang, checks, None, "template"
-    standard = T[template]["en"][1].format_map(_Safe(_slots(facts, extra, note)))
-    written, path = _write(ctx, case, sup, template, facts, _slots(facts, extra, note), people, standard)
+    slots = _Safe(_slots(facts, extra, note))
+    standard = {"en": T[template]["en"][1].format_map(slots)}
+    if lang != "en":   # the reviewed translation from toolkit/templates/<lang>.json sets terms and register
+        standard["local"] = T[template][lang][1].format_map(slots)
+    written, path = _write(ctx, case, sup, template, facts, dict(slots), people, standard)
     return subject, body, lang, checks, written, path
 
 

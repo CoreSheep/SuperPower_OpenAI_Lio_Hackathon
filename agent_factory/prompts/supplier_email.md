@@ -14,16 +14,17 @@ ${facts}
 Our standard wording of this email, for meaning only (do not copy its style):
 "${standard_text}"
 
+${standard_text_local}
+
 # Write
-1. Greet ${recipient_name} by name (if no name is given, use a polite general greeting). Write the name exactly as
-   given, in Latin letters, in both versions: never translate or transliterate it. Do not guess a gender.
-2. In one sentence, say who you are: the buyer at ${company} for this order.
+1. Start directly with the first sentence. Do not write a greeting, a closing ("Kind regards") or a signature:
+   we add them in the reader's language. If you mention ${recipient_name}, write the name exactly as given, in
+   Latin letters, in both versions: never translate or transliterate it. Do not guess a gender.
+2. In one sentence, introduce yourself by name: ${sender_name}, the buyer at ${company} for this order.
 3. Name the order, line, part name and part number, and say in plain words what the problem is.
 4. Say why it matters to us. Only if the facts list "line stopper", say that our assembly line stops if the part
    is not here by the day our production runs out of it. Otherwise just say we need the order to run as planned.
 5. Ask for exactly one clear thing, and the date by which we need their reply.
-6. Close politely in the language of that version (for example "Kind regards," in English). Do not write a name
-   or signature: we add it.
 Keep the body under 150 words. No headings, no bullet lists, no bold.
 
 # Rules
