@@ -96,6 +96,7 @@ kbd { display: inline-block; min-width: 18px; margin-right: 3px; padding: 0 5px;
 .keys { margin-left: auto; color: var(--faint); font-size: 13.5px; white-space: nowrap; }
 
 .attention { position: relative; display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); margin-top: 28px; border-top: 1px solid var(--line); }
+.board-head:has(#filter[hidden]) + .attention { margin-top: 0; }   /* nothing above the counts: their rule lines up with the sidebar top */
 .attention::before { content: ""; position: absolute; left: 0; top: -1px; width: calc(20% - 24px); height: 2px; background: var(--sage); transition: left 420ms var(--ease); }   /* lit rule over the count that filters the list */
 .attention:has(.tile:nth-child(2).on)::before { left: 20%; }
 .attention:has(.tile:nth-child(3).on)::before { left: 40%; }
@@ -104,11 +105,11 @@ kbd { display: inline-block; min-width: 18px; margin-right: 3px; padding: 0 5px;
 .attention:not(:has(.tile.on))::before { opacity: 0; }
 .tile { display: grid; grid-template-areas: "l" "n" "s"; align-content: start; min-width: 0; padding: 16px 24px 0 0; border: 0; background: none;
   text-align: left; cursor: pointer; }
-.tile .l, .tile .ls { grid-area: l; overflow: hidden; color: var(--dim); font: 600 13.5px/1.5 var(--display); letter-spacing: .15em; text-transform: uppercase; text-overflow: ellipsis; white-space: nowrap;
+.tile .l, .tile .ls { grid-area: l; overflow: hidden; color: var(--text); font: 700 14.5px/1.5 var(--display); letter-spacing: .14em; text-transform: uppercase; text-overflow: ellipsis; white-space: nowrap;
   transition: color 160ms; }
 .tile:hover .l, .tile:hover .ls, .tile.on .l, .tile.on .ls { color: var(--text); }
-.tile .n { grid-area: n; margin-top: 4px; color: var(--head); font: 600 clamp(32px, 2.8vw, 44px)/1.1 var(--display); letter-spacing: -.02em; }
-.tile .s { grid-area: s; overflow: hidden; color: var(--faint); font-size: 14px; text-overflow: ellipsis; white-space: nowrap; }
+.tile .n { grid-area: n; margin-top: 4px; color: var(--head); font: 700 clamp(36px, 3.2vw, 50px)/1.1 var(--display); letter-spacing: -.02em; }
+.tile .s { grid-area: s; overflow: hidden; color: var(--dim); font-size: 15px; text-overflow: ellipsis; white-space: nowrap; }
 .tile.accent .n { color: var(--accent); } .tile.ok .n { color: var(--mint); } .tile.warn .n { color: var(--medium); } .tile.high .n { color: var(--high); } .tile.zero .n { color: var(--faint); }
 .tile .ls { display: none; }
 
@@ -388,7 +389,7 @@ body.dashing .globe-head, body.dashing .ticker, body.dashing .needs-pill { opaci
   background: linear-gradient(180deg, var(--hero) 0%, var(--bg) 320px);
   visibility: hidden; opacity: 0; pointer-events: none; transition: opacity 160ms var(--ease-out), visibility 0s 160ms; }
 body.dashing .dash { visibility: visible; opacity: 1; pointer-events: auto; transition: opacity 360ms var(--ease-out) 120ms, visibility 0s; }
-.dnav { display: flex; flex-direction: column; gap: 2px; align-self: start; margin: 12px 12px 24px var(--gutter); padding: 6px; border: 1px solid rgba(255,255,255,.7); border-radius: 22px; background: linear-gradient(rgba(255,255,255,.62), rgba(255,255,255,.34)); backdrop-filter: blur(18px) saturate(1.8);
+.dnav { display: flex; flex-direction: column; gap: 2px; align-self: start; margin: 20px 12px 24px var(--gutter); padding: 6px; border: 1px solid rgba(255,255,255,.7); border-radius: 22px; background: linear-gradient(rgba(255,255,255,.62), rgba(255,255,255,.34)); backdrop-filter: blur(18px) saturate(1.8);
   box-shadow: 0 10px 30px -12px rgba(45,52,54,.22), 0 1px 2px rgba(45,52,54,.06); }
 .view { position: relative; display: flex; align-items: center; justify-content: space-between; height: 40px; padding: 0 14px; border: 0; border-radius: 999px; background: none;
   color: #5b6266; font: 500 16.5px var(--display); letter-spacing: .01em; text-align: left; cursor: pointer; transition: background 160ms var(--ease-out), color 160ms var(--ease-out), transform 160ms var(--ease-out); }
