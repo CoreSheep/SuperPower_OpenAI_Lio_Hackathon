@@ -9,6 +9,8 @@ import os
 from contextlib import nullcontext
 
 from agents import Agent, AgentOutputSchema, RunConfig, Runner
+from agents.models.openai_provider import OpenAIProvider
+from openai import AsyncOpenAI
 from pydantic import BaseModel
 
 from agent_factory.spec import AgentSpec
@@ -60,7 +62,10 @@ def run(spec: AgentSpec, input: str, *, session: Session | None = None, context:
     try:
         with _langfuse_scope(spec, where["case_id"]):
             result = Runner.run_sync(build(spec, session, context), input, max_turns=spec.max_turns,
-                                     run_config=RunConfig(workflow_name=spec.name, group_id=where["case_id"]))
+                                     run_config=RunConfig(workflow_name=spec.name, group_id=where["case_id"],
+                                                         # own client per run: run_sync gives each thread its own event loop, and the
+                                                         # SDK's process-wide connection pool fails when two runs overlap
+                                                         model_provider=OpenAIProvider(openai_client=AsyncOpenAI())))
         out = result.final_output_as(spec.output_type, raise_if_incorrect_type=True)
     except Exception as e:
         log.write("agent_run", **where, status="error", result_summary=f"{type(e).__name__}: {e}"[:300])
