@@ -22,7 +22,7 @@
   --ease: cubic-bezier(.16, 1, .3, 1);   /* fast out, long settle: every move on the page uses it */
   --gutter: clamp(20px, 2.4vw, 40px);
   --top: 72px;
-  --nav: 264px;   /* width of the menu */
+  --nav: 288px;   /* width of the menu: wide enough for "Super Power | Acme" */
 }
 * { box-sizing: border-box; }
 html, body { margin: 0; height: 100%; }
