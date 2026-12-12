@@ -839,12 +839,13 @@ def put_settings(body: dict = Body(...)):
 
 
 ACCOUNT_KEYS = ("name", "birthday", "job_title", "location", "email", "phone")
+DEFAULT_ACCOUNT = {"name": "Jiufeng Li"}   # shown until someone saves their own name
 
 
 @app.get("/api/account")
 def get_account():
     """The person using the app, as the Account tab shows it. A profile only: there is no login behind it."""
-    a = sync.settings().get("account") or {}
+    a = DEFAULT_ACCOUNT | {k: v for k, v in (sync.settings().get("account") or {}).items() if v}
     return {k: a.get(k) or "" for k in ACCOUNT_KEYS}
 
 
