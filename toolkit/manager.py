@@ -106,6 +106,7 @@ class ToolManager:
         self.config = dict(config or {})
         self.clock = clock or (lambda: datetime.now(timezone.utc))
         self.outbox = outbox
+        self.writer = None      # set by agent_factory.runner.make_manager; None keeps the templates
         self._order = list(self.bundles_cfg)
         self._cache: dict[tuple, Bundle] = {}
         for name in self.bundles_cfg:            # startup validation: every tool must resolve
@@ -282,7 +283,7 @@ class ToolManager:
         if g.sender:
             cfg["registered_sender"] = g.sender
         ctx = ToolContext(case_id=case_id, claims_db=self.claims_db, case_db=self.case_db, config=cfg,
-                          now=self.clock, outbox=self.outbox, idempotency_key=key or "", agent_id=agent_id,
+                          now=self.clock, outbox=self.outbox, writer=self.writer, idempotency_key=key or "", agent_id=agent_id,
                           round=round_)
         if t.side_effect != "read":
             self._audit(case_id, actor, b.name, tool, "allowed:attempt", args, None, side_effect=t.side_effect, key=key)

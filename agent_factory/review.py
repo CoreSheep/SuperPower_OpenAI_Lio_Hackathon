@@ -17,12 +17,19 @@ from toolkit.core import ErrorCode, ToolError
 from toolkit.transport import InboundMail, OutboundMail, parse_case_token
 
 REPLY_BY_DAYS = 14        # any reply-by date from today to today + 14 days is allowed
-ISO_DATE = re.compile(r"\b(\d{4})-(\d{2})-(\d{2})\b")
-DOT_DATE = re.compile(r"\b(\d{1,2})\.(\d{1,2})\.(\d{4})\b")
+# re.ASCII throughout: in Chinese or Korean text a figure sits right next to letters ("39500件"), and a Unicode \w
+# would hide it from the checks.
+ISO_DATE = re.compile(r"\b(\d{4})-(\d{2})-(\d{2})\b", re.ASCII)
+DOT_DATE = re.compile(r"\b(\d{1,2})\.(\d{1,2})\.(\d{4})\b", re.ASCII)
+CJK_DATE = re.compile(r"(\d{4})\s*[年년]\s*(\d{1,2})\s*[月월]\s*(\d{1,2})\s*[日일]?")       # 2026年12月16日, 2026년 12월 16일
+MONTHS = "jan feb mar apr may jun jul aug sep oct nov dec".split()
+_MON = r"(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\.?"
+DMY_DATE = re.compile(rf"\b(\d{{1,2}})\.?\s+{_MON},?\s+(\d{{4}})\b", re.ASCII | re.IGNORECASE)    # 16 December 2026
+MDY_DATE = re.compile(rf"\b{_MON}\s+(\d{{1,2}})(?:st|nd|rd|th)?,?\s+(\d{{4}})\b", re.ASCII | re.IGNORECASE)  # December 16, 2026
 TOKEN = re.compile(r"\[CASE-[^\]]*\]")
-ALNUM_ID = re.compile(r"\b(?=[\w-]*[A-Za-z])(?=[\w-]*\d)[\w-]+\b")     # PO-100, P-1001, S-1
+ALNUM_ID = re.compile(r"\b(?=[\w-]*[A-Za-z])(?=[\w-]*\d)[\w-]+\b", re.ASCII)     # PO-100, P-1001, S-1
 SOURCE = re.compile(r"\(source: [^)]*\)")
-NUMBER = re.compile(r"(?<![\w.,])\d{1,3}(?:[.,']\d{3})+(?:[.,]\d+)?(?![\w])|(?<![\w.,])\d+(?:[.,]\d+)?(?![\w])")
+NUMBER = re.compile(r"(?<![\w.,])\d{1,3}(?:[.,']\d{3})+(?:[.,]\d+)?(?![\w])|(?<![\w.,])\d+(?:[.,]\d+)?(?![\w])", re.ASCII)
 COMMITMENT = re.compile("|".join([
     r"\bwe (?:accept|agree to|confirm the new)\b",
     r"\bagree[sd]? to (?:the |a |your |this )?(?:new |revised |higher |increased )?price",
@@ -43,8 +50,13 @@ def _date(y: int, m: int, d: int) -> date | None:
 
 
 def _dates(text: str) -> list[date | None]:
-    return ([_date(int(y), int(m), int(d)) for y, m, d in ISO_DATE.findall(text)]
-            + [_date(int(y), int(m), int(d)) for d, m, y in DOT_DATE.findall(text)])
+    """Every full date in text: ISO, 16.12.2026, 2026年12月16日 / 2026년 12월 16일, 16 December 2026, December 16, 2026.
+    ponytail: dates without a year ("12月16日") are not read; the mail writer is told to always write the year."""
+    m = lambda s: MONTHS.index(s[:3].lower()) + 1      # noqa: E731
+    return ([_date(int(y), int(mo), int(d)) for y, mo, d in ISO_DATE.findall(text) + CJK_DATE.findall(text)]
+            + [_date(int(y), int(mo), int(d)) for d, mo, y in DOT_DATE.findall(text)]
+            + [_date(int(y), m(mo), int(d)) for d, mo, y in DMY_DATE.findall(text)]
+            + [_date(int(y), m(mo), int(d)) for mo, d, y in MDY_DATE.findall(text)])
 
 
 def _readings(token: str) -> set[float]:
@@ -114,7 +126,7 @@ def check_mail(claims_db, case_db, msg: OutboundMail, today: date) -> list[str]:
     text = f"{msg.subject}\n{msg.body}"
     others = {r["order_number"] for r in data.query(claims_db, "select distinct order_number from order_state")}
     foreign = sorted(o for o in others - {case.get("order_number")}
-                     if re.search(rf"(?<![\w-]){re.escape(str(o))}(?![\w-])", text))
+                     if re.search(rf"(?<![\w-]){re.escape(str(o))}(?![\w-])", text, re.ASCII))
     if foreign:
         reasons.append(f"mentions orders that are not this case's: {', '.join(foreign)}")
 
@@ -125,7 +137,9 @@ def check_mail(claims_db, case_db, msg: OutboundMail, today: date) -> list[str]:
     bad_dates = sorted({str(d) for d in found if d and d not in dates})
     if bad_dates:
         reasons.append(f"dates not in this case's data: {', '.join(bad_dates)}")
-    scrubbed = DOT_DATE.sub(" ", ISO_DATE.sub(" ", ALNUM_ID.sub(" ", SOURCE.sub(" ", TOKEN.sub(" ", text)))))
+    scrubbed = SOURCE.sub(" ", TOKEN.sub(" ", text))
+    for rx in (ISO_DATE, CJK_DATE, DMY_DATE, MDY_DATE, DOT_DATE, ALNUM_ID):
+        scrubbed = rx.sub(" ", scrubbed)
     bad_numbers = set()
     for tok in NUMBER.findall(scrubbed):
         r = _readings(tok)

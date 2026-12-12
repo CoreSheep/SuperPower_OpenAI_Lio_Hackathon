@@ -52,6 +52,7 @@ class ToolContext:
     config: dict[str, Any] | None = None          # customer config (toolkit.config.load_config())
     now: Callable[[], datetime] = _utcnow         # fake in tests
     outbox: Any = None                            # MailTransport, None in read-only bundles
+    writer: Any = None                            # writes supplier mail from a prompt (agent_factory.mail_writer); None = templates
     idempotency_key: str = ""                     # set by the ToolManager
     agent_id: str = ""
     round: int = 1                                # set by the ToolManager (messages already sent + 1)
