@@ -372,6 +372,10 @@ body.dashing .globe-head, body.dashing .ticker, body.dashing .needs-pill { opaci
   gap: 4px 18px; width: max-content; max-width: calc(100% - 32px); padding: 9px 20px; border: 1px solid rgba(255,255,255,.7); border-radius: 999px; background: linear-gradient(rgba(255,255,255,.62), rgba(255,255,255,.34)); backdrop-filter: blur(18px) saturate(1.8);
   box-shadow: 0 10px 30px -12px rgba(45,52,54,.22), 0 1px 2px rgba(45,52,54,.06); color: var(--dim); font-size: 14px; pointer-events: none; transition: opacity 400ms var(--ease); }
 .legend span { white-space: nowrap; } .legend.dim { opacity: .3; }
+.legend .mode { pointer-events: auto; white-space: nowrap; margin: -4px -8px; padding: 4px 8px; border: 0; border-radius: 999px; background: none; color: inherit; font: inherit; cursor: pointer; transition: background 150ms, color 150ms; }
+.legend .mode:hover { background: rgba(63,117,96,.1); color: var(--brand); }
+.legend .mode[aria-pressed="true"] { background: rgba(63,117,96,.16); color: var(--brand); font-weight: 500; }
+.legend:has([aria-pressed="true"]) .mode:not([aria-pressed="true"]) { opacity: .55; }
 .dot.accent { background: var(--sage); }
 .glabel.port { color: var(--dim); font-weight: 400; }
 .glabel.sup .n { color: inherit; }

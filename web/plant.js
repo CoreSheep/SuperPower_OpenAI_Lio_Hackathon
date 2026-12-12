@@ -29,6 +29,7 @@ let g, layer, ring, hoverRing, tip;
 let shipSprites = [], geoLabels = [];   // country and continent names on the globe   // [material, base size] for the Shipment badges and glyphs, scaled with the zoom
 let data = null, parts = [], places = [], byKey = new Map(), legs = [], labels = [], related = new Map();
 let hover = null, focusKey = null;
+let modeOn = null, modeLayers = [];   // the legend mode the person picked ("air", "sea", "road"), and [mode, materials] per mode
 
 const sprite = (draw) => {
   const c = document.createElement("canvas"); c.width = c.height = 96;
@@ -52,7 +53,14 @@ const MODE_ICON = Object.fromEntries(Object.entries(MODE_SHAPE).map(([m, { box: 
   x.translate(48 - w * k / 2, 48 - h * k / 2); x.scale(k, k); x.fillStyle = "#fff"; x.fill(new Path2D(d));
 })]));
 document.querySelector(".legend")?.insertAdjacentHTML("beforeend", Object.entries(MODE_SHAPE).map(([m, { box: [w, h], d }]) =>
-  `<span><svg viewBox="0 0 ${w} ${h}" width="15" height="13" fill="${SHIP}" style="vertical-align:-2px;margin-right:5px"><path d="${d}"/></svg>By ${m}</span>`).join(""));
+  `<button class="mode" data-mode="${m}" aria-pressed="false" title="Highlight shipments by ${m}"><svg viewBox="0 0 ${w} ${h}" width="15" height="13" fill="${SHIP}" style="vertical-align:-2px;margin-right:5px"><path d="${d}"/></svg>By ${m}</button>`).join(""));
+document.querySelector(".legend")?.addEventListener("click", (e) => {
+  const b = e.target.closest("[data-mode]");
+  if (!b) return;
+  modeOn = modeOn === b.dataset.mode ? null : b.dataset.mode;
+  for (const x of document.querySelectorAll(".legend [data-mode]")) x.setAttribute("aria-pressed", String(x.dataset.mode === modeOn));
+  applyFocus();
+});
 // a Shipment is a small cream badge with a fine ink ring; its mode glyph sits on top, tinted by risk
 const badgeTex = sprite((x) => {
   x.shadowColor = "rgba(31,42,36,.22)"; x.shadowBlur = 8; x.shadowOffsetY = 2;
@@ -302,8 +310,8 @@ function unfocus() {
 // the lanes of the hovered or focused location come forward in full colour, the rest step back
 function lightLanes(key) {
   for (const l of legs) {
-    const on = key && l.keys.has(key);
-    l.obj.material.opacity = !key ? l.base : on ? 0.95 : 0.07;
+    const on = key ? l.keys.has(key) : modeOn ? l.modes.has(modeOn) : false;
+    l.obj.material.opacity = !key && !modeOn ? l.base : on ? 0.95 : 0.07;
     l.obj.material.color.set(on ? l.hot : l.color);
     l.obj.renderOrder = on ? 1 : 0;
   }
@@ -313,6 +321,7 @@ function lightLanes(key) {
 function applyFocus() {
   const rel = focusKey ? related.get(focusKey) || new Set() : null;
   lightLanes(focusKey || hover?.key);
+  for (const [mode, mats] of modeLayers) for (const m of mats) m.opacity = modeOn && mode !== modeOn ? 0.15 : 1;
 
   for (const l of labels) l.show = focusKey ? l.key === focusKey || rel.has(l.key) || l.kind === "plant" : l.kind !== "port";
   document.querySelector(".legend")?.classList.toggle("dim", !!focusKey);
@@ -472,8 +481,9 @@ function draw() {
     keys.forEach((k) => keys.forEach((k2) => k !== k2 && link(k, k2)));
     for (let i = 1; i < chain.length; i++) {
       const [a, b] = [chain[i - 1], chain[i]], id = [a.key, b.key].sort().join("|");
-      const leg = legMap.get(id) ?? { a, b, keys: new Set(), risks: [], arrived: true };
+      const leg = legMap.get(id) ?? { a, b, keys: new Set(), modes: new Set(), risks: [], arrived: true };
       keys.forEach((k) => leg.keys.add(k)); leg.risks.push(s.risk); leg.arrived &&= !!s.arrived;
+      if (!s.arrived) leg.modes.add(s.mode);
       legMap.set(id, leg);
     }
   }
@@ -481,16 +491,18 @@ function draw() {
     const risk = worst(leg.risks), base = leg.arrived ? 0.16 : risk === "none" || risk === "low" ? 0.42 : 0.7;
     const color = risk === "none" || risk === "low" ? SHIP : RISK[risk];
     const obj = line(arcPoints(leg.a, leg.b), color, base);
-    layer.add(obj); legs.push({ obj, keys: leg.keys, base, color, hot: risk === "high" || risk === "medium" ? RISK[risk] : ACCENT });
+    layer.add(obj); legs.push({ obj, keys: leg.keys, modes: leg.modes, base, color, hot: risk === "high" || risk === "medium" ? RISK[risk] : ACCENT });
   }
 
   layer.add(points(Object.values(ports).map((p) => ({ pos: p.pos, color: p.color })), 6));
-  const badges = points(ships.map((p) => ({ pos: p.pos, color: "#ffffff" })), 32, badgeTex);
-  badges.renderOrder = 2; layer.add(badges); shipSprites.push([badges.material, 32]);
-  for (const mode of new Set(ships.map((p) => p.data.mode))) {  // plane, ship or truck per Shipment
-    const glyphs = points(ships.filter((p) => p.data.mode === mode).map((p) => ({ pos: p.pos, color: p.color })),
-      MODE_ICON[mode] ? 17 : 8, MODE_ICON[mode] ?? disc);
-    glyphs.renderOrder = 3; layer.add(glyphs); shipSprites.push([glyphs.material, MODE_ICON[mode] ? 17 : 8]);
+  modeLayers = [];
+  for (const mode of new Set(ships.map((p) => p.data.mode))) {  // a badge and its plane, ship or truck per Shipment, one layer per mode
+    const mine = ships.filter((p) => p.data.mode === mode);
+    const badges = points(mine.map((p) => ({ pos: p.pos, color: "#ffffff" })), 32, badgeTex);
+    const glyphs = points(mine.map((p) => ({ pos: p.pos, color: p.color })), MODE_ICON[mode] ? 17 : 8, MODE_ICON[mode] ?? disc);
+    badges.renderOrder = 2; glyphs.renderOrder = 3; layer.add(badges, glyphs);
+    shipSprites.push([badges.material, 32], [glyphs.material, MODE_ICON[mode] ? 17 : 8]);
+    modeLayers.push([mode, [badges.material, glyphs.material]]);
   }
   layer.add(points(Object.values(sp).map((p) => ({ pos: p.pos, color: p.color })), 11));
   if (pp) {
