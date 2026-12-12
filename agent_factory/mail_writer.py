@@ -27,6 +27,7 @@ class WrittenMail(BaseModel):
 def fill(brief: dict) -> str:
     """The prompt with this mail's brief filled in."""
     lang = brief.get("language") or "en"
+    name = LANGUAGES.get(lang, f'the language with ISO 639 code "{lang}"')
     return PROMPT.safe_substitute(
         recipient_name=brief.get("recipient_name") or "(no name on file)",
         recipient_company=brief.get("recipient_company") or "the supplier",
@@ -37,7 +38,10 @@ def fill(brief: dict) -> str:
         facts=brief.get("facts") or "",
         standard_text=brief.get("standard_text") or "",
         must_include=", ".join(brief.get("must_include") or []) or "(none)",
-        language_name=LANGUAGES.get(lang, lang))
+        standard_text_local=(f'Our approved {name} wording of this email. In the {name} version use its terms for '
+                             f'order, delivery date and confirmation and its level of formality, but write your own '
+                             f'sentences:\n"{brief["standard_text_local"]}"') if brief.get("standard_text_local") else "",
+        language_name=name)
 
 
 def write(brief: dict) -> dict:
