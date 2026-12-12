@@ -110,6 +110,7 @@ export const srcLink = (s, text) => s?.file
 
 function nextAction(c) {
   if (c.pending_draft) return `<span class="next accent">Approve draft</span>`;
+  if (c.state === "awaiting_human" && c.waiting_on) return `<span class="next" title="Auto-run: the agent asked ${esc(c.waiting_on)} and continues with the answer">Asked ${esc(c.waiting_on.split(",")[0].replace(/^(Dr|Prof)\.?\s*/, ""))}</span>`;
   if (c.state === "awaiting_human") return `<span class="next accent">${esc(c.open_questions ? "Answer question" : "Your call")}</span>`;
   if (c.state === "closed") return `<span class="next dim">–</span>`;
   if (c.next_check_at) return `<span class="next">Check ${fmtDate(c.next_check_at)}</span>`;
@@ -351,6 +352,7 @@ function renderDetail(d) {
       <div class="crumbs">${c.order_number ? `Order ${esc(c.order_number)}${c.line_number ? `/${esc(c.line_number)}` : ""} · ` : ""}${rank ? `Chase Priority #${rank} · ` : ""}${esc(c.case_id)} · ${esc(label(c.bundle))}</div>
       <h2>${esc(s?.name || c.supplier_id)}<span class="sep">/</span><span class="part">${esc(c.part_name || c.part_id || "")}</span></h2>
       <div class="meta">${triggerChip(c)}${stateTag(c)}${tries(c.followup_attempts)}
+        ${c.waiting_on ? `<span class="muted">Auto-run: waiting for ${esc(c.waiting_on)}, the agent continues with the answer</span>` : ""}
         ${c.next_check_at ? `<span class="muted">next check ${fmtTime(c.next_check_at)}</span>` : ""}
         ${c.need_date ? `<span class="muted">needed by ${fmtDate(c.need_date)}</span>` : ""}</div>
       <div class="controls">

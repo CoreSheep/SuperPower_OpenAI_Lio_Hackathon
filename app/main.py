@@ -87,8 +87,11 @@ def read_inbox_every(seconds: float) -> None:
                 raw = getattr(tm.outbox, "inner", tm.outbox)
                 asked = colleagues.ask_open(tm.case_db, raw, tm.config["mail"]["sender"], DATA_ROOT, claims=tm.claims_db,
                                             signoff=tm.config["mail"]["signature"] or tm.config["mail"]["sender"])
-                if answered or asked:
-                    print("colleagues:", {"asked": asked, "answered": answered}, flush=True)
+                tm.case_db.execute("create table if not exists auto_run (case_id text primary key)")
+                reminded = colleagues.remind_open(tm.case_db, raw, tm.config["mail"]["sender"], DATA_ROOT, auto_ids(tm.case_db),
+                                                  claims=tm.claims_db, signoff=tm.config["mail"]["signature"] or tm.config["mail"]["sender"])
+                if answered or asked or reminded:
+                    print("colleagues:", {"asked": asked, "answered": answered, "reminded": reminded}, flush=True)
             tm.case_db.execute("create table if not exists auto_run (case_id text primary key)")
             for cid, updated in tm.case_db.execute(
                     f'select c.case_id, c.updated_at from auto_run a join "case" c using (case_id) '
@@ -178,6 +181,7 @@ def cases_db() -> sqlite3.Connection:
 
 
 def auto_ids(con) -> set[str]:
+    con.execute("create table if not exists auto_run (case_id text primary key)")
     return {r[0] for r in con.execute("select case_id from auto_run")}
 
 
@@ -294,7 +298,7 @@ def _running_cases() -> set:
     return getattr(sys.modules.get("agent_factory.runner"), "RUNNING", set())
 
 
-def summary(case: dict, sups, names, ro, stoppers, questions: int, draft: bool, auto: bool = False) -> dict:
+def summary(case: dict, sups, names, ro, stoppers, questions: int, draft: bool, auto: bool = False, waiting_on: Optional[str] = None) -> dict:
     part = case.get("part_id")
     r = ro.get(part) or {}
     return {
@@ -308,8 +312,13 @@ def summary(case: dict, sups, names, ro, stoppers, questions: int, draft: bool, 
         "open_questions": questions,
         "pending_draft": draft,
         "auto_run": auto,
+        "waiting_on": waiting_on,   # Auto-run: the colleague the agent asked and waits for
         "running": case["case_id"] in _running_cases(),
     }
+
+
+def _waiting_on(con, case: dict, autos: set) -> Optional[str]:
+    return colleagues.waiting_on(con, case, DATA_ROOT) if case["case_id"] in autos and case["state"] == "awaiting_human" else None
 
 
 def _priority(c: dict):
@@ -329,7 +338,8 @@ def list_cases(state: Optional[str] = None):
         states = state.split(",")
         sql, args = sql + f" where state in ({','.join('?' * len(states))})", tuple(states)
     autos = auto_ids(con)
-    out = [summary(c, sups, names, ro, stoppers, qs.get(c["case_id"], 0), draft_of(con, c) is not None, c["case_id"] in autos)
+    out = [summary(c, sups, names, ro, stoppers, qs.get(c["case_id"], 0), draft_of(con, c) is not None, c["case_id"] in autos,
+                   _waiting_on(con, c, autos))
            for c in map(cs.case_dict, con.execute(sql, args).fetchall())]
     return sorted(out, key=_priority)
 
@@ -369,7 +379,7 @@ def get_case(case_id: str):
     people = {c["email"]: c for c in colleagues.contacts(DATA_ROOT)}
     return {
         "case": {**summary(case, sups, names, ro, stoppers, sum(q["status"] == "open" for q in questions), draft is not None,
-                         case_id in auto_ids(con)),
+                         case_id in auto_ids(con), _waiting_on(con, case, auto_ids(con))),
                  **{k: case.get(k) for k in ("trigger_snapshot", "original_terms", "current_offer", "outcome_note",
                                              "return_state", "closed_at", "version")}},
         "order": {**order[0], "src": src(order[0])} if order else None,
@@ -518,6 +528,29 @@ def apply_decision(con, case: dict, e, opt: dict, who: str, by: Optional[dict] =
     return cs.transition(con, case_id, "reply_received", actor=f"human:{who}", note=note, tool="decide")
 
 
+def take_advice(con, case: dict, e, text: str, who: str) -> Optional[str]:
+    """Auto-run: a colleague's answer to an escalation (words, or an option number) is guidance, not the decision. It is
+    saved as an answered question and the case goes back to the agent, which decides and acts on its next run.
+    An empty reply settles nothing (the colleague is asked again)."""
+    if not text:
+        return None
+    cid = case["case_id"]
+    opts = json.loads(e["options"] or "[]")
+    opt = next((o for o in opts if o["key"] == colleagues.choice(text, opts)), None)
+    cs.audit_write(con, actor=f"human:{who}", case_id=cid, tool="decide", decision="advice",
+                   input={"escalation": e["escalation_id"], "reply": text[:600], "option": opt})
+    con.execute("update escalation set status='decided' where escalation_id=?", (e["escalation_id"],))
+    con.commit()
+    q = cs.add_question(con, cid, f"Escalation: {e['brief']}")
+    cs.answer_question(con, cid, q["qid"], f"A colleague answered ({who}): \"{text[:1200]}\""
+                       + (f" This reads as a choice of: {opt['label']}." if opt else ""))
+    if case.get("bundle") != "supplier_fallback" and ALT_SOURCING.search(f"{opt['label'] if opt else ''} {text}"):
+        cs.update_case_fields(con, cid, bundle="supplier_fallback")
+        cs.audit_write(con, actor=f"human:{who}", case_id=cid, tool="decide", decision="bundle supplier_fallback")
+    cs.transition(con, cid, "reply_received", actor=f"human:{who}", note=f"{who} answered by email", tool="colleague_answer")
+    return "advised"
+
+
 ALT_SOURCING = re.compile(r"alternat|sourcing|other supplier|second source|backup supplier|\brfq\b|quot", re.I)
 
 
@@ -548,6 +581,8 @@ def _apply_one(tm, con, case: dict, p: dict, text: str, who: str, by: Optional[d
         if main and not any(q["status"] == "open" for q in cs.list_questions(con, cid)):
             cs.transition(con, cid, "reply_received", actor=f"human:{who}", note=f"{who} answered", tool="colleague_answer")
         return "answered"
+    if p["kind"] == "escalation" and main and cid in auto_ids(con):
+        return take_advice(con, case, p["row"], text, who)
     k = colleagues.choice(text, p["options"])
     if p["kind"] == "pause" and not k and text:   # free words on a pause are directions for the agent
         k = "close" if re.match(r"\W*close\b", text, re.I) else "continue"
@@ -659,9 +694,11 @@ def inbox(limit: int = 40):
         return {k: s[k] for k in ("case_id", "supplier_id", "supplier_name", "part_name", "order_number", "line_number",
                                   "run_out_day", "line_stopper", "need_date")}
 
-    needs = []
+    needs, autos = [], auto_ids(con)
     for c in cases.values():
         if c["state"] != "awaiting_human":
+            continue
+        if _waiting_on(con, c, autos):   # Auto-run: the agent asked a colleague and waits, nothing for the buyer to do yet
             continue
         kind = c.get("human_reason") or "escalation"
         item = {**head(c), "kind": kind, "since": c.get("updated_at")}
