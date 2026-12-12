@@ -1,6 +1,7 @@
 # Customer config "acme" (synthetic). Tolerances only decide when a difference is DETECTED
 # and flagged. There are NO numeric auto-accept limits: anything financial goes to a human.
 customer: acme
+company: Acme Corporation      # signs supplier mail
 
 deadline: {buffer_workdays: 3, late_grace_days: 2}
 quantity: {tolerance_pct: 5, tolerance_abs_units: 0, tolerance_mode: either}

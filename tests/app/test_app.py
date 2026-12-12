@@ -180,6 +180,12 @@ def test_app_loads_dotenv_from_the_repo(monkeypatch, tmp_path):
     assert calls and calls[0] == m.ROOT / ".env"
 
 
+def test_ui_files_are_revalidated(env):
+    client, _, _ = env
+    r = client.get("/")
+    assert r.headers.get("cache-control") == "no-cache"
+
+
 def test_money_costs_a_stopped_line_rates_suppliers_and_tracks_prices(env):
     c, b, m = env
     (b["root"] / "products.csv").write_text("product_id,name,assembly_line,std_cost_eur\nPR-1,Pump One,L1,12.5\n")
@@ -463,6 +469,59 @@ def test_a_price_approval_by_email_must_be_within_the_approvers_limit(env):
     assert '"unit_price": "11.00"' in cs.list_questions(con, cid)[-1]["answer"]
 
 
+def test_auto_run_asks_the_colleague_and_takes_the_answer_as_guidance(env):
+    c, b, m = env
+    from datetime import datetime, timedelta, timezone
+    from app import colleagues as col
+    from toolkit.transport import InMemoryTransport
+    root = b["root"]
+    (root / "context").mkdir()
+    (root / "context" / "contacts.csv").write_text("name,role,email\nDr. Ann Head,Head of Procurement,ann@x.test\n")
+    (root / "context" / "profile.md").write_text("# Acme\n\n## Who answers\n\n- Dr. Ann Head, Head of Procurement\n\n## Data\n")
+    (root / "parts.csv").write_text("part_id,category\nP-1005,Cables\n")
+    for f in (col.contacts, col.responders, col.categories):
+        f.cache_clear()
+    con, cid = cs.connect(os.environ["CASE_DB"]), b["other"]
+    con.execute("insert into escalation(escalation_id, case_id, reason, brief, options, recommended, owner, created_at) "
+                "values ('E-7', ?, 'switch_supplier', 'Supplier cannot deliver.', ?, 'close_it', 'head_of_procurement', '2026-03-02T00:00:00Z')",
+                (cid, json.dumps([{"key": "close_it", "label": "Close the case", "consequence": "Stops."},
+                                  {"key": "ask_more", "label": "Ask for a partial delivery", "consequence": "Asks again."}])))
+    cs.transition(con, cid, "awaiting_human", actor="agent:a1", human_reason="escalation", note="needs a person",
+                  pending_action={"escalation_id": "E-7"})
+    c.post(f"/api/cases/{cid}/auto", json={"on": True})
+    mail, apply = InMemoryTransport(), (lambda *a: m.apply_reply(None, *a))
+    assert "E-7" in col.ask_open(con, mail, "agent@acme.test", root)
+    # asked and waiting: no decision card for the buyer, the case shows who it waits for
+    assert cid not in [n["case_id"] for n in c.get("/api/inbox").json()["needs"]]
+    assert next(x for x in c.get("/api/cases").json() if x["case_id"] == cid)["waiting_on"] == "Dr. Ann Head, Head of Procurement"
+    ask = next(x for x in mail.sent if x.to == "ann@x.test" and "(E-7)" in x.subject)
+
+    def reply(body, n=[0]):
+        n[0] += 1
+        return {"message_id": f"<a{n[0]}>", "sender": "Ann <ann@x.test>", "subject": "Re: " + ask.subject, "body": body}
+    # an empty reply settles nothing: the colleague is asked again at once (up to the cap), the buyer is still not involved
+    assert col.read_answers(con, [reply("")], root, apply)[0]["did"] is None
+    assert col.remind_open(con, mail, "agent@acme.test", root, {cid}) == ["E-7"] and "did not settle it" in mail.sent[-1].body
+    assert col.remind_open(con, mail, "agent@acme.test", root, {cid}) == []                   # nothing new to ask yet
+    later = datetime.now(timezone.utc) + timedelta(hours=5)                                    # silence: asked again after 4 h
+    assert col.remind_open(con, mail, "agent@acme.test", root, {cid}, now=later) == ["E-7"] and "reminder" in mail.sent[-1].body.lower()
+    assert col.remind_open(con, mail, "agent@acme.test", root, {cid}, now=later + timedelta(hours=9)) == []   # cap of 2 reached
+    # ... then the case falls back to the buyer's tasks
+    assert col.waiting_on(con, cs.get_case(con, cid), root, now=later + timedelta(hours=9)) is None
+    # a "close" answer is guidance: the case goes back to the agent, nothing closes, the agent decides
+    assert col.read_answers(con, [reply("1, but first ask for a partial delivery from the quote supplier")], root, apply)[0]["did"] == "advised"
+    case = cs.get_case(con, cid)
+    assert case["state"] == "reply_received" and case["outcome"] is None
+    assert cs.list_questions(con, cid)[-1]["answer"].startswith("A colleague answered (Dr. Ann Head (Head of Procurement) by email)")
+    assert "Close the case" in cs.list_questions(con, cid)[-1]["answer"]
+    # the same reply on a case WITHOUT Auto-run still decides: closes
+    con.execute("delete from auto_run")
+    con.execute("update escalation set status='open' where escalation_id='E-7'")
+    cs.transition(con, cid, "awaiting_human", actor="agent:a1", human_reason="escalation", note="again", pending_action={"escalation_id": "E-7"})
+    assert col.read_answers(con, [reply("1")], root, apply)[0]["did"] == "close_it"
+    assert cs.get_case(con, cid)["state"] == "closed"
+
+
 def test_settings_save_sign_off_and_keep_the_token_secret(env, tmp_path, monkeypatch):
     c, b, m = env
     from data_factory import sync
@@ -504,3 +563,13 @@ def test_a_colleague_asked_to_fix_the_records_gets_one_email_and_their_reply_wak
     assert col.read_answers(con, [answer], root, lambda *a: None) == [{"case_id": cid, "from": "Nils Admin", "key": key, "did": "woken"}]
     case = cs.get_case(con, cid)
     assert case["next_check_at"] is None and case["wake_reason"] == "colleague_answer"   # the agent looks again now
+
+
+def test_sync_rebuilds_data_and_opens_cases_without_mail(env, monkeypatch):
+    c, _, m = env
+    from agent_factory import detect as d
+    calls = []
+    monkeypatch.setattr(m.backend, "refresh", lambda: calls.append("refresh"))
+    monkeypatch.setattr(d, "detect", lambda tm: calls.append("detect") or [{"case_id": "C-1"}])
+    assert c.post("/api/sync").json() == {"opened": 1, "cases": ["C-1"]}
+    assert calls == ["refresh", "detect"]

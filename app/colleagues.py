@@ -10,6 +10,7 @@ from __future__ import annotations
 import csv
 import json
 import math
+import os
 import re
 from email.utils import parseaddr
 from datetime import datetime, timedelta, timezone
@@ -206,6 +207,12 @@ def _about(case: dict, claims) -> str:
     return " · ".join(b for b in bits if b)
 
 
+def _body(case: dict, p: dict, who: dict, claims, signoff: str, lead: str = "") -> str:
+    """The reminder email to a colleague: which order, what the case waits on, how to answer (same text as the ask)."""
+    first = re.sub(r"^(Dr|Prof)\.\s*", "", who["name"]).split()[0]   # a regex with backslashes cannot sit inside an f-string before Python 3.12
+    return f"Hello {first},\n\n{lead}{_about(case, claims)}\n\n{_how(p)}\n\nThank you,\n{signoff}"
+
+
 def ask_open(con, outbox, sender: str, root: Path, claims=None, now=None,
              signoff: str = "Supplier Chaser (procurement agent)") -> list[str]:
     """Email what every paused case waits on (a decision, a draft to approve, a question, a pause) to the right
@@ -266,6 +273,74 @@ def send_requests(con, outbox, sender: str, root: Path, claims=None, now=None,
                        body=body, channel_msg_id=mid, thread_id=f"CASE-{cid}", template="colleague_ask",
                        idempotency_key=f"{key}:ask:{who['email']}", now=now, commit=True)
         out.append(key)
+    return out
+
+
+REMIND_HOURS = float(os.environ.get("ASK_REMIND_HOURS", "4"))   # silence this long: ask again
+MAX_REMINDERS = int(os.environ.get("ASK_REMINDERS", "2"))       # after these, the buyer sees the case in the app
+
+
+def _ask_log(con, case: dict, p: dict) -> tuple[str | None, int, str | None, bool]:
+    """(email of the colleague asked, reminders sent, when we last wrote to them, whether they replied since)."""
+    rows = con.execute("SELECT rowid AS n, supplier_id, template, at FROM message WHERE case_id=? AND idempotency_key LIKE ? "
+                       "ORDER BY rowid", (case["case_id"], f"{p['key']}:%")).fetchall()
+    asks = [r for r in rows if r["template"] in ("colleague_ask", "colleague_remind")]
+    if not asks:
+        return None, 0, None, False
+    to = asks[0]["supplier_id"]
+    last = asks[-1]["at"]
+    replied = con.execute("SELECT 1 FROM message WHERE case_id=? AND supplier_id=? AND template='colleague_answer' AND rowid>?",
+                          (case["case_id"], to, asks[-1]["n"])).fetchone() is not None   # by order, not time: same-second mails
+    return to[len(TAG):], sum(r["template"] == "colleague_remind" for r in asks), last, replied
+
+
+def _exhausted(n: int, last: str, replied: bool, now, hours: float, max_n: int) -> bool:
+    return n >= max_n and (replied or now - cs._parse_ts(last) >= timedelta(hours=hours))
+
+
+def waiting_on(con, case: dict, root: Path, now=None, hours: float | None = None, max_n: int | None = None) -> str | None:
+    """'Name, Role' of the colleague an Auto-run case waits on, or None when nobody was asked or the reminders are used
+    up (then the buyer sees the case in the app)."""
+    p = pending(con, case)
+    if not p:
+        return None
+    email, n, last, replied = _ask_log(con, case, p)
+    if not email or _exhausted(n, last, replied, cs._now(now), REMIND_HOURS if hours is None else hours,
+                               MAX_REMINDERS if max_n is None else max_n):
+        return None
+    who = {c["email"]: c for c in contacts(root)}.get(email)
+    return f"{who['name']}, {who['role']}" if who else email
+
+
+def remind_open(con, outbox, sender: str, root: Path, auto: set[str], claims=None, now=None,
+                signoff: str = "Supplier Chaser (procurement agent)", hours: float | None = None, max_n: int | None = None) -> list[str]:
+    """Ask again, for Auto-run cases only: when the colleague stayed silent for `hours`, or replied without settling it
+    (the case still waits). At most `max_n` reminders per item. Returns the keys reminded."""
+    hours, max_n, now = REMIND_HOURS if hours is None else hours, MAX_REMINDERS if max_n is None else max_n, cs._now(now)
+    out = []
+    for row in con.execute('SELECT * FROM "case" WHERE state=\'awaiting_human\'').fetchall():
+        case = cs.case_dict(row)
+        p = pending(con, case) if case["case_id"] in auto else None
+        if not p:
+            continue
+        email, n, last, replied = _ask_log(con, case, p)
+        who = {c["email"]: c for c in contacts(root)}.get(email or "")
+        if not who or n >= max_n or not (replied or now - cs._parse_ts(last) >= timedelta(hours=hours)):
+            continue
+        cid, ref = case["case_id"], _about(case, claims).split(" · ")[0]
+        title = p["title"] if len(p["items"]) == 1 else f"{len(p['items'])} points to decide"
+        subject = with_case_token(f"{title}: {ref} ({p['key']})", cid)
+        lead = ("Your last reply did not settle it, so I am asking again.\n\n" if replied
+                else "A reminder: this is still waiting for your answer.\n\n")
+        body = _body(case, p, who, claims, signoff, lead)
+        mid = outbox.send(OutboundMail(sender=sender, to=who["email"], subject=subject, body=body,
+                                       thread_id=f"CASE-{cid}", headers={"X-Case-Id": cid}))
+        cs.add_message(con, case_id=cid, direction="out", supplier_id=TAG + who["email"], status=STATUS, subject=subject,
+                       body=body, channel_msg_id=mid, thread_id=f"CASE-{cid}", template="colleague_remind",
+                       idempotency_key=f"{p['key']}:remind{n + 1}", now=now)
+        cs.audit_write(con, actor="system:colleagues", case_id=cid, tool="ask_colleague", decision="reminded",
+                       output={"to": who["email"], "key": p["key"], "reminder": n + 1}, now=now)
+        out.append(p["key"])
     return out
 
 

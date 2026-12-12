@@ -42,5 +42,8 @@
     ]
   },
   "signature": "감사합니다.\n{sender}",
-  "evidence_head": "근거:"
+  "greeting": [
+    "{name}님께,",
+    "담당자님께,"
+  ]
 }

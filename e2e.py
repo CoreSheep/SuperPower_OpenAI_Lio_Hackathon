@@ -554,9 +554,16 @@ def chase_agent(ctx: dict, offered: set):
                 yield from call("check_price", supplier_id=s, part_id=p, order_number=o, line_number=ln,
                                 offered_price=ex.get("unit_price"), offered_currency=ex.get("currency"))
             flags = [f for f in ("price_changed", "quantity_changed", "date_changed") if ex.get(f)]
+            # an option that accepts new terms must carry the figures a person approves, and show them in its label
+            terms = {k: _num(ex[f]) for k, f in (("unit_price", "unit_price"), ("quantity", "confirmed_quantity"))
+                     if ex.get(f) is not None and (k != "quantity" or ex.get("quantity_changed"))}
+            if ex.get("currency"):
+                terms["currency"] = ex["currency"]
+            shown = " ".join(f"{v}" for k, v in terms.items() if k in ("unit_price", "currency"))
             yield from escalate("changed_conditions", f"Supplier changed {', '.join(flags)}: {ex.get('reason') or ''}".strip(),
                                 flags, [{"key": "hold", "label": "Hold the Agreed Terms", "consequence": "supplier may delay"},
-                                        {"key": "accept", "label": "Accept the new terms", "consequence": "higher spend"}])
+                                        {"key": "accept", "label": f"Accept {shown}".strip(), "consequence": "higher spend",
+                                         "terms": terms}])
         elif cl.get("category") == "changed_conditions" and ex.get("confirmed_date") and ctx.get("need_date") \
                 and ex["confirmed_date"] <= ctx["need_date"]:
             v = (yield from call("case_get"))["result"]["version"]

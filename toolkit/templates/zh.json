@@ -42,5 +42,8 @@
     ]
   },
   "signature": "此致\n敬礼\n{sender}",
-  "evidence_head": "证据："
+  "greeting": [
+    "尊敬的{name}：",
+    "尊敬的先生/女士："
+  ]
 }

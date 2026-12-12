@@ -15,7 +15,7 @@ from pathlib import Path
 
 from pydantic import BaseModel
 
-from toolkit.tools.actions import EVIDENCE_HEAD, LANG_CODE, SIGNATURE, T, TEMPLATE_DIR
+from toolkit.tools.actions import GREETING, LANG_CODE, SIGNATURE, T, TEMPLATE_DIR
 
 INSTRUCTIONS = """Translate procurement email texts from English into the language with ISO 639 code "{lang}".
 The sender is the procurement team of a manufacturer, writing to one of its suppliers: polite, formal business
@@ -35,7 +35,7 @@ class Translation(BaseModel):
 
 def english() -> dict[str, str]:
     d = {f"{name}.{part}": v["en"][i] for name, v in T.items() for i, part in enumerate(("subject", "body"))}
-    return d | {"signature": SIGNATURE["en"], "evidence_head": EVIDENCE_HEAD["en"]}
+    return d | {"signature": SIGNATURE["en"], "greeting.named": GREETING["en"][0], "greeting.unnamed": GREETING["en"][1]}
 
 
 def _fields(s: str) -> list[str]:
@@ -43,14 +43,14 @@ def _fields(s: str) -> list[str]:
 
 
 def translate(lang: str, ai) -> dict:
-    """{templates, signature, evidence_head} in lang. Raises ValueError if a text is missing or a placeholder changed."""
+    """{templates, signature, greeting} in lang. Raises ValueError if a text is missing or a placeholder changed."""
     en = english()
     got = {t.key: t.text for t in ai(INSTRUCTIONS.format(lang=lang), json.dumps(en, ensure_ascii=False), Translation).texts}
     bad = [k for k, v in en.items() if k not in got or _fields(got[k]) != _fields(v)]
     if bad:
         raise ValueError(f"missing text or changed placeholders in {bad}")
     return {"templates": {name: [got[f"{name}.subject"], got[f"{name}.body"]] for name in T},
-            "signature": got["signature"], "evidence_head": got["evidence_head"]}
+            "signature": got["signature"], "greeting": [got["greeting.named"], got["greeting.unnamed"]]}
 
 
 def main(claims_db: Path, ai) -> None:

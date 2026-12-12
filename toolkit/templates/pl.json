@@ -42,5 +42,8 @@
     ]
   },
   "signature": "Z poważaniem,\n{sender}",
-  "evidence_head": "Dowody:"
+  "greeting": [
+    "Dzień dobry {name},",
+    "Szanowni Państwo,"
+  ]
 }

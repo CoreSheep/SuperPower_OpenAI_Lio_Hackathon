@@ -21,7 +21,7 @@ from datetime import timedelta
 from email.utils import parseaddr
 
 from agent_factory import detect as detect_mod
-from agent_factory import factory, review
+from agent_factory import factory, mail_writer, review
 from agent_factory.specs import REPLY_READER, CaseOutcome, spec_for
 from toolkit import casestore as cs
 from toolkit import data
@@ -51,9 +51,11 @@ def make_manager() -> ToolManager:
     cfg["mail"] = {**cfg["mail"], "sender": sender, "signature": saved.get("signature") or saved.get("agent_name") or ""}
     cfg["people"] = PEOPLE()
     cfg["registered_senders"] = [s for s in cfg.get("registered_senders", []) if "@" in str(s)] or [sender]
+    cfg["data_root"] = str(data_path("DATA_ROOT", "data/portal"))     # names for supplier mail (contacts, profiles)
     transport = SmtpImapTransport() if os.environ.get("SMTP_HOST") else DryRunTransport()
-    return review.install(build_manager(claims, cs.connect(str(data_path("CASE_DB", "data/cases.sqlite"))),
-                                        transport, cfg))
+    tm = build_manager(claims, cs.connect(str(data_path("CASE_DB", "data/cases.sqlite"))), transport, cfg)
+    tm.writer = mail_writer.write
+    return review.install(tm)
 
 
 def _log() -> SessionLog:
@@ -175,6 +177,11 @@ def _ensure_followup(tm, case: dict) -> None:
         _escalate(tm, case["case_id"], f"no follow-up possible: {e.message}")
 
 
+def _is_auto(tm, case_id: str) -> bool:
+    tm.case_db.execute("CREATE TABLE IF NOT EXISTS auto_run (case_id TEXT PRIMARY KEY)")
+    return tm.case_db.execute("SELECT 1 FROM auto_run WHERE case_id=?", (case_id,)).fetchone() is not None
+
+
 RUNNING: set[str] = set()   # cases whose agent is working right now (the app shows Run agent as busy, and a second run is refused)
 _running_lock = threading.Lock()
 
@@ -212,7 +219,10 @@ def _run_now(tm, case: dict, wake: str, log: SessionLog) -> dict:
     held = case["next_check_at"] if case["state"] in RUNNABLE else None   # follow-ups keep their own next_check_at
     progressed = (case["state"], len(_outbound(tm, cid)), held) != before
     # a failed run (model down, turn cap) leaves the case as it was; the next cycle retries it
-    if "output" in out and not progressed and case["state"] not in ("closed", "awaiting_human") and wake != "manual":
+    # Auto-run: an agent that says "waiting" (quotes outstanding, supplier to answer) just waits for the next reply; a person is
+    # not pulled in for it. Without Auto-run it still pauses for a person, as before.
+    waiting = "output" in out and out["output"].get("action") == "waiting" and _is_auto(tm, cid)
+    if "output" in out and not progressed and case["state"] not in ("closed", "awaiting_human") and wake != "manual" and not waiting:
         _escalate(tm, cid, f"agent {spec.name} made no progress: {out['output']['summary']}")
         out["safety_net"] = "escalated"
     _ensure_followup(tm, cs.get_case(tm.case_db, cid))
