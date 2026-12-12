@@ -523,10 +523,14 @@ function globeUnavailable(why) {
   noGlobe = why;
   const empty = document.getElementById("plant-empty");
   empty.hidden = false;
-  empty.innerHTML = `<b>This window cannot draw the globe</b>` +
-    `<span>It has no graphics acceleration: it is a test browser, or Chrome's hardware acceleration is off ` +
-    `(Settings, System). Open <a href="${location.href}" target="_blank" rel="noopener">${esc(location.host)}</a> ` +
-    `in your everyday Chrome. Cases and data work here from the sidebar.</span>` +
+  const probe = document.createElement("canvas");
+  const noWebGL = !(probe.getContext("webgl2") || probe.getContext("webgl"));
+  empty.innerHTML = (noWebGL
+    ? `<b>This window cannot draw the globe</b>` +
+      `<span>It has no graphics acceleration: it is a test browser, or Chrome's hardware acceleration is off ` +
+      `(Settings, System). Open <a href="${location.href}" target="_blank" rel="noopener">${esc(location.host)}</a> ` +
+      `in your everyday Chrome. Cases and data work here from the sidebar.</span>`
+    : `<b>The globe did not start</b><span>${esc(why)}. Cases and data work here from the sidebar.</span>`) +
     `<button type="button" class="btn" id="globe-retry">Try again</button>`;
   empty.querySelector("#globe-retry").addEventListener("click", () => {
     noGlobe = null; empty.hidden = true; show();
@@ -538,7 +542,10 @@ function globeUnavailable(why) {
 export async function show() {
   if (noGlobe) return;
   if (!g) {
-    try { init(); } catch (e) { globeUnavailable(e.message); return; }
+    try { init(); } catch (e) {   // start clean on the next try: no half-built globe, no orphan canvas
+      g = null; el.querySelectorAll("canvas").forEach((c) => c.remove());
+      globeUnavailable(e.message); return;
+    }
   }
   try {
     const [p, pt] = await Promise.all([api("/api/plant"), api("/api/parts")]);
