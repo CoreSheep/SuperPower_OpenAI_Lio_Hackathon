@@ -2,6 +2,10 @@
 
 A supplier-chasing agent for manufacturers. Built for the Lio challenge "Keep the Line Running" at the CSEE x OpenAI Hackathon 2026. Acme Corporation is our pilot customer, not our product.
 
+**Demo video:** [watch the demo on Google Drive](https://drive.google.com/file/d/1CQnOWb1HlR365y42mEEIns8I_ZUYPhle/view)
+
+**How we use Langfuse:** [watch the 1-minute walkthrough on Google Drive](https://drive.google.com/file/d/1f1wE08Gmn6m57PHj9B4TwOKRok3RkMTT/view)
+
 ![Overview: the globe with Acme's plant, its Suppliers, the shipments on their lanes and the Line Stoppers](docs/img/overview.gif)
 
 *The Overview page: Acme's plant in Hamburg, its Suppliers, every shipment on its lane by air, sea or road, and the count of Line Stoppers. The ticker at the top rolls through what the agent did last.*
