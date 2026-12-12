@@ -44,7 +44,6 @@
         </button>
         <button data-tab="cases" class="view active" role="tab">Cases</button>
         <button data-tab="overview" class="view" role="tab">Your tasks<span id="needs-n" class="badge" hidden></span></button>
-        <button data-tab="places" class="view" role="tab">Locations</button>
         <button data-tab="money" class="view" role="tab">Money</button>
         <button data-tab="data" class="view" role="tab">Data</button>
         <button data-tab="settings" class="view" role="tab">Settings</button>
@@ -59,16 +58,6 @@
           </div>
         </div>
 
-        <div id="places" class="pane" hidden>
-          <label class="search"><span class="sr">Search locations</span>
-            <input id="place-search" type="search" placeholder="Search suppliers" autocomplete="off" spellcheck="false">
-          </label>
-          <div class="places-grid">
-            <div id="places-list" class="places"></div>
-            <div class="parts-card"><div class="group-head">Parts by Run-out Day</div>
-              <div class="rail-sub">Days until each Part's Stock and arrivals stop covering production. The badge counts open cases.</div>
-              <div id="stock"></div></div>
-          </div>
         </div>
 
         <section id="cases-pane" class="pane board" aria-label="Case board">

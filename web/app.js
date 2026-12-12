@@ -34,7 +34,7 @@ export function notify({ title, body = "", tone = "ok", caseId = null, ms = 7000
   const n = document.createElement("div");
   n.className = `note ${tone}`; n.setAttribute("role", "status");
   n.innerHTML = `<span class="n-ic" aria-hidden="true"><svg width="18" height="18" viewBox="0 0 18 18" fill="none"><circle cx="9" cy="9" r="6.5" stroke="currentColor" stroke-width="1.5"/><path d="M2.5 9h13M9 2.5c-2.2 2-3.2 4.2-3.2 6.5s1 4.5 3.2 6.5M9 2.5c2.2 2 3.2 4.2 3.2 6.5s-1 4.5-3.2 6.5" stroke="currentColor" stroke-width="1.5"/></svg></span>
-    <div class="n-body"><div class="n-top"><b>${esc(title)}</b><time>now</time></div>${body ? `<div class="n-sub">${esc(body)}</div>` : ""}</div>
+    <div class="n-body"><div class="n-top"><b>${esc(title)}</b><time>now</time></div>${caseId ? `<div class="n-ref">${esc(caseOrderRef(caseId))}</div>` : ""}${body ? `<div class="n-sub">${esc(body)}</div>` : ""}</div>
     <button class="n-x" aria-label="Dismiss"><svg width="10" height="10" viewBox="0 0 10 10" fill="none" aria-hidden="true"><path d="M2 2l6 6M8 2l-6 6" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg></button>`;
   let timer;
   const close = () => { clearTimeout(timer); n.classList.add("out"); setTimeout(() => n.remove(), 240); };
@@ -63,6 +63,9 @@ function confirmNote({ title, body = "", yes = "Confirm", no = "Cancel" }) {
     n.querySelector("[data-yes]").focus({ preventScroll: true });
   });
 }
+// "Order 4500318937/00010 · C-2026-000001": which order a notification is about
+const caseOrderRef = (id) => { const c = (ui.cases || []).find((x) => x.case_id === id);
+  return c?.order_number ? `Order ${c.order_number}${c.line_number ? `/${c.line_number}` : ""} · ${id}` : id; };
 const caseName = (id) => { const c = (ui.cases || []).find((x) => x.case_id === id); return c ? [c.supplier_name, c.part_name].filter(Boolean).join(" / ") : id; };
 const afterRun = (r) => {   // what a finished agent run means for the person
   if (r.error) return { title: "Agent stopped", body: r.error, tone: "err" };
@@ -348,7 +351,7 @@ function renderDetail(d) {
 
   $("#detail").innerHTML = `<div class="detail ${ui.fresh ? "enter" : ""}">
     <header class="d-head">
-      <button type="button" class="back-link" data-back aria-label="Back to where this case was opened from"><svg width="14" height="14" viewBox="0 0 14 14" fill="none" aria-hidden="true"><path d="M8.5 3L4.5 7l4 4" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>${ui.backTo === "overview" ? "Your tasks" : ui.backTo === "places" ? "Locations" : ui.backTo === "money" ? "Money" : ui.backTo === "data" ? "Data" : "All cases"}</button>
+      <button type="button" class="back-link" data-back aria-label="Back to where this case was opened from"><svg width="14" height="14" viewBox="0 0 14 14" fill="none" aria-hidden="true"><path d="M8.5 3L4.5 7l4 4" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>${ui.backTo === "overview" ? "Your tasks" : ui.backTo === "money" ? "Money" : ui.backTo === "data" ? "Data" : "All cases"}</button>
       <div class="crumbs">${c.order_number ? `Order ${esc(c.order_number)}${c.line_number ? `/${esc(c.line_number)}` : ""} · ` : ""}${rank ? `Chase Priority #${rank} · ` : ""}${esc(c.case_id)} · ${esc(label(c.bundle))}</div>
       <h2>${esc(s?.name || c.supplier_id)}<span class="sep">/</span><span class="part">${esc(c.part_name || c.part_id || "")}</span></h2>
       <div class="meta">${triggerChip(c)}${stateTag(c)}${tries(c.followup_attempts)}
@@ -448,7 +451,8 @@ $("#detail").addEventListener("change", async (e) => {
   if (!t) return;
   try {
     await api(`/api/cases/${encodeURIComponent(ui.selected)}/auto`, { method: "POST", body: JSON.stringify({ on: t.checked }) });
-    toast(t.checked ? "Auto-run on: the agent takes it from here" : "Auto-run off: run the agent yourself");
+    notify({ title: t.checked ? "Auto-run on: the agent takes it from here" : "Auto-run off: run the agent yourself",
+      body: caseName(ui.selected), caseId: ui.selected, ms: 5000 });
     refresh();
   } catch (err) { t.checked = !t.checked; toast(err.message, true); }
 });
@@ -681,7 +685,7 @@ export function showTab(name) {
   const section = name === "detail" ? ui.backTo || "cases" : name;
   const tabs = [...document.querySelectorAll(".view")];
   tabs.forEach((t) => t.classList.toggle("active", t.dataset.tab === section));
-  for (const p of ["overview", "places", "cases-pane", "detail", "money", "data", "settings"]) $("#" + p).hidden = p !== (name === "cases" ? "cases-pane" : name);
+  for (const p of ["overview", "cases-pane", "detail", "money", "data", "settings"]) $("#" + p).hidden = p !== (name === "cases" ? "cases-pane" : name);
   if (name === "data") loadData();
   if (name === "money") loadMoney();
   if (name === "settings") loadSettings();
