@@ -22,6 +22,7 @@
   --ease: cubic-bezier(.16, 1, .3, 1);   /* fast out, long settle: every move on the page uses it */
   --gutter: clamp(20px, 2.4vw, 40px);
   --top: 72px;
+  --nav: 264px;   /* width of the menu */
 }
 * { box-sizing: border-box; }
 html, body { margin: 0; height: 100%; }
@@ -339,7 +340,7 @@ body.dashing .geo, body.zoomed .geo.continent { opacity: 0; }
   padding: 0 var(--gutter); pointer-events: none; }
 .top { grid-template-columns: auto minmax(0, 1fr) auto; }
 .top > * { pointer-events: auto; }
-.top-l { display: flex; align-items: center; gap: 14px; min-width: 0; }
+.top-l { display: flex; align-items: center; gap: 14px; min-width: 0; margin-left: -14px; }   /* -14px: the button's edge on the edge of the menu's entries */
 .top-r { justify-self: end; display: flex; align-items: center; gap: 14px; min-width: 0; }
 .ticker { width: min(440px, 40vw); white-space: nowrap; min-width: 0; overflow: hidden; padding: 8px 14px; border-radius: 999px; background: rgba(255,255,255,.5); box-shadow: inset 0 0 0 1px rgba(255,255,255,.7); backdrop-filter: blur(14px); }
 .ticker:empty { display: none; }
@@ -384,21 +385,33 @@ body.dashing .globe-head, body.dashing .ticker, body.dashing .needs-pill { opaci
 .tip .tt { justify-content: space-between; }
 .tip .tt b { color: var(--head); font-family: var(--display); font-weight: 700; }
 
-/* dashboard: fullscreen, nothing floats. The sidebar runs down the left, the section fills the rest. */
-.dash { position: fixed; inset: 0; z-index: 10; display: grid; grid-template-columns: 232px minmax(0, 1fr); padding-top: var(--top);
+/* dashboard: fullscreen, nothing floats; one section fills it. */
+.dash { position: fixed; inset: 0; z-index: 10; display: grid; grid-template-columns: minmax(0, 1fr); padding-top: var(--top);
   background: linear-gradient(180deg, var(--hero) 0%, var(--bg) 320px);
-  visibility: hidden; opacity: 0; pointer-events: none; transition: opacity 160ms var(--ease-out), visibility 0s 160ms; }
-body.dashing .dash { visibility: visible; opacity: 1; pointer-events: auto; transition: opacity 360ms var(--ease-out) 120ms, visibility 0s; }
-.dnav { display: flex; flex-direction: column; gap: 2px; align-self: start; margin: 20px 12px 24px var(--gutter); padding: 6px; border: 1px solid rgba(255,255,255,.7); border-radius: 22px; background: linear-gradient(rgba(255,255,255,.62), rgba(255,255,255,.34)); backdrop-filter: blur(18px) saturate(1.8);
-  box-shadow: 0 10px 30px -12px rgba(45,52,54,.22), 0 1px 2px rgba(45,52,54,.06); }
+  visibility: hidden; opacity: 0; pointer-events: none; transition: opacity 160ms var(--ease-out), visibility 0s 160ms, padding 260ms var(--ease-out); }
+body.dashing .dash { visibility: visible; opacity: 1; pointer-events: auto; transition: opacity 360ms var(--ease-out) 120ms, visibility 0s, padding 260ms var(--ease-out); }
+/* the menu: a panel down the whole left edge, with the top bar's button and name on its head. That button slides it in
+   and out (body.nav-open). The dashboard moves over to make room for it; the globe stays where it is and the menu lies
+   over its left side. Nothing in the top bar moves. */
+.dnav { position: fixed; inset: 0 auto 0 0; z-index: 20; display: flex; flex-direction: column; gap: 2px; width: var(--nav); padding: calc(var(--top) + 12px) 12px 14px calc(var(--gutter) - 14px); border-right: 1px solid var(--line);
+  background: linear-gradient(rgba(253,251,246,.94), rgba(253,251,246,.86)); backdrop-filter: blur(18px) saturate(1.8);
+  transform: translateX(-100%); visibility: hidden; transition: transform 260ms var(--ease-out), visibility 0s 260ms; }
+body.nav-open .dnav { transform: none; visibility: visible; transition: transform 260ms var(--ease-out), visibility 0s; }
+@media (min-width: 761px) {
+  body.nav-open .dash { padding-left: var(--nav); }
+  /* a Customer name too long for the panel's head is cut short there instead of running across its edge */
+  body.nav-open .top-l { max-width: calc(var(--nav) - var(--gutter) + 2px); }
+  .brand, .brand .home, .customer { min-width: 0; } .customer { overflow: hidden; text-overflow: ellipsis; }
+}
 .view { position: relative; display: flex; align-items: center; justify-content: space-between; height: 40px; padding: 0 14px; border: 0; border-radius: 999px; background: none;
   color: #5b6266; font: 500 16.5px var(--display); letter-spacing: .01em; text-align: left; cursor: pointer; transition: background 160ms var(--ease-out), color 160ms var(--ease-out), transform 160ms var(--ease-out); }
 .view:hover { background: rgba(255,255,255,.5); color: var(--brand); }
 .view.active { background: #fff; color: var(--brand); font-weight: 700;
   box-shadow: inset 0 -1px 0 rgba(45,52,54,.06), 0 0 0 .5px rgba(45,52,54,.06), 0 3px 10px -3px rgba(45,52,54,.22); } .view:active { transform: scale(.98); }
-.back { display: grid; place-items: center; width: 40px; height: 40px; margin: 2px 0 8px 2px; padding: 0; border: 1px solid #000; border-radius: 50%; background: transparent;
-  color: #000; cursor: pointer; transition: background 160ms var(--ease-out), transform 160ms var(--ease-out); }
-.back:hover { background: rgba(0,0,0,.05); } .back:active { transform: scale(.94); }
+/* the sidebar runs the full height; the Account entry sits at its foot: initials, then the name */
+.view.acct { flex: none; justify-content: flex-start; gap: 10px; height: 48px; margin-top: auto; padding: 0 12px 0 8px; }
+.acct .ell { min-width: 0; }
+.av { display: grid; place-items: center; flex: none; width: 32px; height: 32px; border-radius: 50%; background: var(--sage); color: var(--accent-ink); font: 700 12.5px/1 var(--sans); letter-spacing: .02em; }
 .back-btn { margin-bottom: 14px; }
 .badge { min-width: 20px; padding: 0 6px; border-radius: 999px; background: var(--sage); color: var(--accent-ink); font-size: 13.5px; font-weight: 700; line-height: 20px; text-align: center; }
 .dash-main { min-width: 0; min-height: 0; display: flex; flex-direction: column; opacity: 0; transform: translateY(8px); transition: opacity 140ms var(--ease-out), transform 140ms var(--ease-out); }
@@ -411,14 +424,14 @@ body.dashing .dash-main { opacity: 1; transform: none; transition: opacity 360ms
 .dash .keys { margin: 12px 4px 0; }
 .dash-title { margin: 0; font-size: 40px; line-height: 1.05; font-weight: 700; letter-spacing: -.02em; }
 .dash-sub { margin: 6px 0 22px; color: var(--dim); font-size: 15px; }
-/* overview: what needs you on the left, what the agent did on the right, divided by a line, not boxed */
+/* overview ("Your tasks"): the title and the task cards sit in the middle of the page */
 .overview.pane { display: grid; grid-template-columns: minmax(0, 1fr); padding: 0; overflow: hidden; }
-.ov-needs { min-height: 0; overflow-y: auto; padding: 20px 32px 40px 36px; }
+.ov-needs { min-height: 0; overflow-y: auto; padding: 20px 36px 40px; text-align: center; }
 
 /* needs you */
-/* cards flow in columns so a short card sits under a short one and no gaps are left */
-.needs { columns: 320px; column-gap: 16px; }
-.need { display: flex; flex-direction: column; gap: 12px; min-width: 0; margin: 0 0 16px; break-inside: avoid; overflow-wrap: anywhere; padding: 18px 18px 16px; border: 1px solid var(--line); border-radius: 16px; background: var(--card); box-shadow: var(--shadow); }
+/* one card sits in the middle; more line up left and right of it, and a full row starts the next, centred too */
+.needs { display: flex; flex-wrap: wrap; justify-content: center; align-items: flex-start; gap: 16px; }
+.need { display: flex; flex-direction: column; gap: 12px; width: min(100%, 380px); text-align: left; overflow-wrap: anywhere; padding: 18px 18px 16px; border: 1px solid var(--line); border-radius: 16px; background: var(--card); box-shadow: var(--shadow); }
 .need header { display: flex; justify-content: space-between; gap: 12px; font-size: 14px; }
 .need .kind { display: inline-flex; align-items: center; gap: 7px; font-weight: 600; }
 .need .kind::before { content: ""; width: 7px; height: 7px; border-radius: 50%; background: currentColor; }
@@ -499,7 +512,9 @@ body.zoomed .legend { pointer-events: none; }
 @media (max-width: 760px) {
   .ticker { display: none; }
   .top { grid-template-columns: 1fr auto; }
-  .dash { grid-template-columns: 1fr; grid-template-rows: auto 1fr; } .dnav { flex-direction: row; overflow-x: auto; padding: 8px var(--gutter); border-right: 0; border-bottom: 1px solid var(--line); } .view { flex: none; gap: 8px; }
+  /* on a phone the menu is a row of tabs that drops in under the top bar, and the page moves down for it */
+  .dnav { inset: var(--top) 0 auto 0; flex-direction: row; align-items: center; overflow-x: auto; width: auto; height: 56px; padding: 0 var(--gutter) 0 calc(var(--gutter) - 14px); border-right: 0; border-bottom: 1px solid var(--line); transform: translateY(-100%); } .view { flex: none; gap: 8px; }
+  body.nav-open .dash { padding-top: calc(var(--top) + 56px); }
   .overview.pane { overflow-y: auto; }
   .dossier { left: 16px; width: auto; top: auto; bottom: 16px; max-height: 58vh; }
   .brand .customer { display: none; }
@@ -523,24 +538,42 @@ body.zoomed .legend { pointer-events: none; }
 .n-x { position: absolute; top: 8px; right: 8px; display: grid; place-items: center; width: 20px; height: 20px; padding: 0; border: 0; border-radius: 50%; background: rgba(0,0,0,.08); color: var(--dim);
   opacity: 0; cursor: pointer; transition: opacity 140ms var(--ease-out); }
 .note:hover .n-x, .n-x:focus-visible { opacity: 1; }
-@media (max-width: 760px) { .notes { top: 72px; } }
+@media (max-width: 760px) { .notes { top: 136px; } }   /* under the row of tabs */
 
 .note.ask { cursor: default; padding-right: 14px; }
 .n-btns { display: flex; justify-content: flex-end; gap: 8px; margin-top: 10px; }
 .n-btns .btn { height: 30px; padding: 0 14px; font-size: 13px; }
 
-/* money view */
-.mtiles { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 12px; }
 .mtile { padding: 14px 16px 16px; border: 1px solid var(--line); border-radius: 18px; background: var(--card); }
-.mtile .ml { font-size: 15.5px; font-weight: 500; } .mtile .ml .muted { font-weight: 400; }
-.mtile .mv { margin-top: 10px; color: var(--head); font: 600 34px/1.05 var(--display); letter-spacing: -.02em; font-variant-numeric: tabular-nums; }
-.mtile .mv small { color: var(--faint); font-size: 15px; font-weight: 500; letter-spacing: 0; }
-.mtile .ms { margin-top: 4px; color: var(--faint); font-size: 15px; font-variant-numeric: tabular-nums; }
-.mtile .mo { margin-top: 12px; padding-top: 10px; border-top: 1px solid var(--line); font-size: 15px; }
-.mtile .mo.risk-low, .mtile .mo.risk-none { color: var(--dim); }
-.money { container-type: inline-size; }
-.money .msub { margin-top: 8px; color: var(--faint); font-size: 15px; line-height: 1.5; }
-.mrel .fill { background: var(--lilac); opacity: .8; }
+
+/* insights view. Left: the total, then one row per line: name, bar with its figure at the tip, caption. Right, over the
+   full height of both: a ring of each line's share. --s1..--s3 colour the three most expensive lines: checked to stay
+   apart for red-green colour-blind readers on this paper. A fourth hue did not, so every later line is grey and they
+   share one "Other" ring segment (app.js). The gold is under 3:1 against the paper, so its figure is always printed beside it. */
+.insights { container-type: inline-size; --s1: #2f8f6e; --s2: #5b6fb5; --s3: #d9a441; }
+.insights .msub { margin-top: 8px; color: var(--faint); font-size: 15px; line-height: 1.5; }
+/* on this page a section heading reads like the page title, not the small-caps label used elsewhere */
+.insights .sec-head { font-size: 30px !important; letter-spacing: -.02em !important; text-transform: none; }
+.insights .sec-head::before { align-self: center; width: 10px; height: 10px; }
+.insights .sec-src { font-size: 16px; } .split + .msub { font-size: 16.5px; }
+.split { display: grid; grid-template-columns: minmax(0, 1fr) auto; column-gap: 56px; align-items: center; }
+.split > .ring { grid-row: span 2; width: 280px; height: 280px; }
+.ring circle { fill: none; stroke-width: 11; transition: stroke-width 160ms var(--ease-out); } .ring circle:hover { stroke-width: 14; }
+.ring .rv { fill: var(--head); font: 600 22px var(--display); letter-spacing: -.02em; } .ring .rn { fill: var(--faint); font-size: 8px; }   /* in the ring's own 120 units, so they scale with it */
+.hero { margin: 4px 0 20px; }
+.hero .hl { color: var(--faint); font-size: 19px; }
+.hero .hv { color: var(--head); font: 600 clamp(56px, 9.8cqi, 96px)/1.05 var(--display); letter-spacing: -.02em; }   /* cqi: a share of the page's own width */
+.hero .hv small { color: var(--faint); font-size: 22px; font-weight: 500; letter-spacing: 0; }
+.crow { display: grid; grid-template-columns: minmax(0, 220px) minmax(0, 1fr); column-gap: 20px; align-items: center; padding: 14px 0; border-top: 1px solid var(--line); font-size: 18px; }
+.crow b { font-weight: 500; }
+.crow .cl small { display: block; color: var(--faint); font-size: 15.5px; }
+.crow .cc { grid-column: 2; margin-top: 6px; color: var(--faint); font-size: 15.5px; }
+.crow .cc .risk-low, .crow .cc .risk-none { color: inherit; }
+.cbarw { display: flex; align-items: center; gap: 10px; padding-right: 140px; white-space: nowrap; font-variant-numeric: tabular-nums; }   /* the padding keeps room for the figure at the tip of the longest bar */
+.cbarw small { color: var(--faint); font-size: 15.5px; }
+.cbar { flex: none; height: 20px; min-width: 2px; border-radius: 0 4px 4px 0; }
+@container (max-width: 760px) { .split { grid-template-columns: minmax(0, 1fr); } .split > .ring { grid-row: auto; width: 200px; height: 200px; margin-bottom: 20px; } }
+@container (max-width: 620px) { .crow { grid-template-columns: minmax(0, 1fr); row-gap: 6px; } .crow .cc { grid-column: 1; } .insights .sec-head { flex-wrap: wrap; font-size: 22px !important; } }
 .mpart { padding: 12px 0 14px; border-top: 1px solid var(--line); }
 .mph { display: flex; justify-content: space-between; gap: 8px; font-size: 15px; }
 .mph .name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
