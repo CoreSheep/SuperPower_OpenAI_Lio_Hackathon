@@ -6,14 +6,12 @@ the written mail. This module only fills the prompt and asks the model.
 """
 from __future__ import annotations
 
-from pathlib import Path
-from string import Template
-
 from pydantic import BaseModel
 
+from agent_factory.templates import PROMPTS
 from data_factory import sync
 
-PROMPT = Template((Path(__file__).parent / "prompts" / "supplier_email.md").read_text(encoding="utf-8"))
+PROMPT = PROMPTS.template("supplier_email")
 LANGUAGES = {"en": "English", "de": "German", "zh": "Simplified Chinese", "ko": "Korean", "pl": "Polish",
              "fr": "French", "it": "Italian", "es": "Spanish", "ja": "Japanese", "cs": "Czech"}
 

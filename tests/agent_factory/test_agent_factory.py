@@ -73,7 +73,7 @@ class Scripted(Model):
 def script(monkeypatch):
     """script[agent_name] = [run1_steps, run2_steps, ...]; each agent run consumes the next list."""
     runs: dict[str, list] = {}
-    monkeypatch.setattr(factory, "model_for", lambda spec: Scripted(runs[spec.name].pop(0)))
+    monkeypatch.setattr(factory.FACTORY, "model_for", lambda spec: Scripted(runs[spec.name].pop(0)))
     return runs
 
 
@@ -368,3 +368,12 @@ def test_an_agent_that_says_waiting_pauses_for_a_person_only_without_auto_run(tm
     manual = runner.run_case(other["case_id"], tm)
     assert "safety_net" not in auto and auto["state"] == case["state"]       # Auto-run: it just waits for the next reply
     assert manual.get("safety_net") == "escalated" and manual["state"] == "awaiting_human"   # off: as before
+
+
+def test_prompt_templates_fill_every_placeholder(tmp_path):
+    from agent_factory.templates import PromptTemplates
+    (tmp_path / "t.md").write_text("Hello $name\n", encoding="utf-8")
+    t = PromptTemplates(tmp_path)
+    assert t.render("t", name="Acme") == "Hello Acme"
+    with pytest.raises(KeyError):
+        t.render("t")
