@@ -19,6 +19,20 @@ An enterprise AI agent for procurement management. Built at the **CSEE × OpenAI
 
 For Acme, our pilot customer, Super Power saves **€150,000 a day**.
 
+## Business idea
+
+**The pain.** Every manufacturer that builds from bought parts has the same risk: one missing part stops the line. Today, keeping parts on time is manual work:
+
+- Buyers have to spot late or unconfirmed orders themselves, across hundreds of order lines.
+- They chase Suppliers by email, often in a language that is not the Supplier's own, and wait.
+- Replies arrive as free text or PDFs in Chinese, Korean, Polish or English, and someone has to type them into the system by hand.
+- Nobody tracks how often a Supplier was asked, so a small delay turns into a line stop before anyone escalates.
+- Supplier prices and confirmations often disagree with the ERP, and nobody has time to check.
+
+**Our answer.** Super Power does the chasing, reading and checking, and only hands a case to a person when a decision is needed.
+
+**Who pays.** The head of procurement, out of the cost of line stops and expediting. We charge per active Supplier per month. Every manufacturer has this problem, so the product works for the next customer without changes: it reads whatever orders, documents and emails they already have.
+
 ## Highlight of our Agent
 
 **All cases.** Every open case in priority order, with the Run-out Day, attempts, next action and state.
