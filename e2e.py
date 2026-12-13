@@ -666,7 +666,7 @@ def offline(t: Transcript, limit=None, case_id=None, keep: Path | None = None):
         stack.enter_context(mock.patch.object(pipeline, "ai", offline_ai))
         stack.enter_context(mock.patch.object(pipeline, "ask_person", lambda q, label: None))
         stack.enter_context(mock.patch.object(backend, "DATA", root))
-        stack.enter_context(mock.patch.object(factory, "model_for",
+        stack.enter_context(mock.patch.object(factory.FACTORY, "model_for",
                                               lambda spec: FakeLLM(spec, dict(REPLIES.values()))))
         stack.enter_context(mock.patch.dict(os.environ, {"SESSION_LOG": str(log_path), "MAIL_SENDER": SENDER}))
         t.say(f"Offline run: made-up Customer 'Brandt Pumpenwerk' in {root}")
