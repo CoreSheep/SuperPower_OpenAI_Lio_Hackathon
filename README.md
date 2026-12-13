@@ -19,7 +19,7 @@ An enterprise AI agent for procurement management. Built at the **CSEE × OpenAI
 
 For Acme, our pilot customer, Super Power saves **€150,000 a day**.
 
-## Screenshots
+## Highlight of our Agent
 
 **All cases.** Every open case in priority order, with the Run-out Day, attempts, next action and state.
 
