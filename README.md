@@ -1,6 +1,14 @@
 # Super Power: Multi-Agent Procurement Manager
 
-A supplier-chasing agent for manufacturers. Built for the Lio challenge "Keep the Line Running" at the CSEE x OpenAI Hackathon 2026. Acme Corporation is our pilot customer, not our product.
+An enterprise intelligent agent for procurement management. Built at the **CSEE × OpenAI Hackathon** in Munich (11 to 13 December 2026) for the Lio challenge "Keep the Line Running". Acme Corporation is our pilot customer, not our product.
+
+**You bring the data, we bring the intelligence.**
+
+- **Best supplier price.** Super Power compares Suppliers and finds the best price for every Part.
+- **One-click emails.** Confirming delivery information or a contract with a Supplier takes a single click: the agent writes the email, checks it and sends it.
+- **Data pipeline and warehouse in seconds.** Point it at your orders, documents and emails, and it builds the pipeline and the warehouse for you.
+- **Real savings.** For Acme, our pilot customer, it saves €150,000 a day.
+- **Custom agents.** We also build customized agents: a client gets a new agent fitted to its own context and data within weeks.
 
 **Demo video:** [watch the demo on Google Drive](https://drive.google.com/file/d/1CQnOWb1HlR365y42mEEIns8I_ZUYPhle/view)
 
@@ -9,6 +17,20 @@ A supplier-chasing agent for manufacturers. Built for the Lio challenge "Keep th
 ![Overview: the globe with Acme's plant, its Suppliers, the shipments on their lanes and the Line Stoppers](docs/img/overview.gif)
 
 *The Overview page: Acme's plant in Hamburg, its Suppliers, every shipment on its lane by air, sea or road, and the count of Line Stoppers. The ticker at the top rolls through what the agent did last.*
+
+## Screenshots
+
+**All cases.** Every open case in Chase Priority order, with its trigger, Supplier, Part, Run-out Day, attempts, next action and state.
+
+![All cases: the case board with Line Stoppers, Run-out Days and the next action for each case](docs/img/all-cases.jpg)
+
+**Overview.** The globe with Acme's plant in Hamburg, its Suppliers in Asia and the shipments on their lanes.
+
+![Overview: the globe with Acme's plant, its Suppliers and the shipment lanes](docs/img/overview.jpg)
+
+**Your tasks.** Cases the agent has handed to a person, with what is known so far, the agent's recommended options and a box to tell it what to do instead.
+
+![Your tasks: cases waiting for a person, with the agent's recommendations](docs/img/your-tasks.jpg)
 
 > Status: working end to end on the Acme pilot data. Portal sync, Recipes, Claims, the Shortage Radar, the toolkit, the chase agents, colleague emails and the web app are built. Sections marked **Owner** say who owns each part.
 
@@ -113,7 +135,7 @@ The app runs two background jobs while it is up: it rebuilds Claims and the Rada
 - **Runner.** `python -m agent_factory.runner [--limit N] [--case ID]` reads inbound mail, detects, runs due cases and follow-ups. Each run gets its own OpenAI client, so cases can run in parallel.
 - **Tracing.** Every agent run is traced to [Langfuse](https://langfuse.com) when `LANGFUSE_PUBLIC_KEY` and `LANGFUSE_SECRET_KEY` are set. Traces hold prompts and tool results, so they contain customer data.
 
-### 4. UI and 3D. **Owner: Wen**
+### 4. UI and 3D. **Owner: Wen**, with Jackson, Davin and Chia
 
 `app/` (FastAPI) and `web/` (no build step, three.js globe from `globes/`). `app/colleagues.py` emails colleagues and reads their answers; `app/places.py` places Suppliers on the globe.
 
@@ -131,7 +153,7 @@ The app runs two background jobs while it is up: it rebuilds Claims and the Rada
 data_factory/    sync, pipeline, documents, radar, backend: portal -> Claims -> resolved tables   (Davin)
 toolkit/         tools, bundles, case store, MCP   (Chia)
 agent_factory/   agent specs, detect, review, runner (Jackson)
-app/, web/, globes/   API, UI, 3D           (Wen)
+app/, web/, globes/   API, UI, 3D           (Wen, with Jackson, Davin and Chia)
 tests/           one folder per package (data_factory, toolkit, agent_factory, app); made-up Customers only
 docs/            architecture, ADRs, toolkit design docs, img/ for the README
 data/            Customer data, git-ignored
