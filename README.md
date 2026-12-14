@@ -2,7 +2,7 @@
 
 An enterprise AI agent for procurement automation. It finds the best supplier prices, confirms deliveries by email in **one click** and builds the data pipeline in **seconds**.
 
-🏆 **We won the 2nd prize in the Lio track at the CSEE × OpenAI Hackathon** in Munich (11 to 13 December 2026), challenge "Keep the Line Running".
+🏆 **We won the 2nd prize in the [Lio](https://www.linkedin.com/company/lio-ai/home/) track at the [CSEE](https://csee.tech/) × OpenAI Hackathon** in Munich (11 to 13 December 2026), challenge "Keep the Line Running".
 
 **You bring the data, we bring the intelligence.**
 
